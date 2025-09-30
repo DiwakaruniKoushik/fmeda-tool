@@ -1,0 +1,299 @@
+"""
+SQLAlchemy ORM models for PostgreSQL database.
+Maps domain models to database tables.
+"""
+from sqlalchemy import (
+    Column, String, Float, Boolean, JSON, Text,
+    ForeignKey, DateTime, Integer, Enum as SQLEnum,
+    UniqueConstraint, Index
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import relationship, declarative_base
+from sqlalchemy.sql import func
+import uuid
+
+# Updated imports - only import the main ComponentType enum
+# Subtypes will be stored as strings in the database
+from domain.models.component import ComponentType
+
+Base = declarative_base()
+
+
+class Project(Base):
+    """FMEDA analysis project."""
+    __tablename__ = "projects"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    
+    # Configuration
+    reliability_standard = Column(String(50), default="IEC_62380")
+    safety_standard = Column(String(50), default="ISO_26262")
+    mission_profile_id = Column(UUID(as_uuid=True), ForeignKey("mission_profiles.id"))
+    
+    # Subcircuit definitions (JSON)
+    subcircuits = Column(JSON, default=dict)  # {name: description}
+    
+    # Processing state
+    status = Column(String(50), default="created")
+    progress = Column(Integer, default=0)
+    current_step = Column(String(255))
+    
+    # Metrics
+    total_fit = Column(Float)
+    single_point_fit = Column(Float)
+    latent_fit = Column(Float)
+    
+    # User information
+    created_by = Column(String(255))
+    organization = Column(String(255))
+    
+    # Timestamps (only at project level)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())
+    completed_at = Column(DateTime)
+    
+    # Relationships
+    components = relationship("Component", back_populates="project", cascade="all, delete-orphan")
+    fmeda_rows = relationship("FMEDARow", back_populates="project", cascade="all, delete-orphan")
+    safety_mechanisms = relationship("SafetyMechanism", back_populates="project", cascade="all, delete-orphan")
+    safety_requirements = relationship("SafetyRequirement", back_populates="project", cascade="all, delete-orphan")
+    mission_profile = relationship("MissionProfile", back_populates="projects")
+    
+    # Indexes for common queries
+    __table_args__ = (
+        Index('idx_project_status', 'status'),
+        Index('idx_project_created_by', 'created_by'),
+    )
+
+
+class Component(Base):
+    """Electronic component from netlist."""
+    __tablename__ = "components"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    
+    # Component identification
+    name = Column(String(100), nullable=False)  # R1, C1, etc.
+    type = Column(SQLEnum(ComponentType), nullable=False)
+    subtype = Column(String(100))  # Store as string for flexibility
+    subcircuit = Column(String(255))
+    subcircuit_description = Column(Text)
+    
+    # Electrical properties
+    value = Column(Float)
+    unit = Column(String(20))
+    parameters = Column(JSON, default=dict)
+    connections = Column(JSON, default=dict)
+    
+    # Reliability data
+    fit_rate = Column(Float)
+    delta_tj = Column(Float)  # Junction temperature rise
+    
+    # Validation
+    needs_attention = Column(Boolean, default=False)
+    validation_errors = Column(JSON, default=list)
+    
+    # No timestamps at component level
+    
+    # Relationships
+    project = relationship("Project", back_populates="components")
+    failure_modes = relationship("ComponentFailureMode", back_populates="component", cascade="all, delete-orphan")
+    
+    # Unique constraint on project + name
+    __table_args__ = (
+        UniqueConstraint('project_id', 'name'),
+        Index('idx_component_type', 'type'),
+        Index('idx_component_needs_attention', 'needs_attention'),
+    )
+
+
+class ComponentFailureMode(Base):
+    """Failure modes for components."""
+    __tablename__ = "component_failure_modes"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    component_id = Column(UUID(as_uuid=True), ForeignKey("components.id"), nullable=False)
+    
+    # Failure mode data
+    mode = Column(String(255), nullable=False)
+    distribution = Column(Float, nullable=False)  # Percentage 0-100
+    description = Column(Text)
+    
+    # AI-reasoned fields
+    cause = Column(Text)
+    effect = Column(Text)
+    violates_safety_goal = Column(Boolean, default=True)
+    
+    # Source
+    source = Column(String(50), default="IEC_62380")
+    
+    # No timestamps
+    
+    # Relationships
+    component = relationship("Component", back_populates="failure_modes")
+    
+    __table_args__ = (
+        UniqueConstraint('component_id', 'mode'),
+    )
+
+
+
+class SafetyMechanism(Base):
+    """Project-specific safety mechanisms."""
+    __tablename__ = "safety_mechanisms"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    
+    # Safety mechanism fields
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False)
+    typical_single_point_coverage = Column(String(20))  # None, Low, Medium, High
+    typical_latent_coverage = Column(String(20))  # None, Low, Medium, High
+    
+    # Relationships
+    project = relationship("Project", back_populates="safety_mechanisms")
+    
+    __table_args__ = (
+        UniqueConstraint('project_id', 'name'),
+    )
+
+class SafetyRequirement(Base):
+    """Safety requirements/goals for the project."""
+    __tablename__ = "safety_requirements"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False)
+    
+    # Removed: asil_level, critical_components, critical_subcircuits
+    # AI will determine criticality from descriptions
+    
+    # No timestamps
+    
+    # Relationships
+    project = relationship("Project", back_populates="safety_requirements")
+    
+    __table_args__ = (
+        UniqueConstraint('project_id', 'name'),
+    )
+
+
+class FMEDARow(Base):
+    """Individual FMEDA analysis results."""
+    __tablename__ = "fmeda_rows"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    component_id = Column(UUID(as_uuid=True), ForeignKey("components.id"), nullable=False)
+    
+    # Component information
+    component_name = Column(String(100), nullable=False)
+    component_type = Column(String(50), nullable=False)
+    component_subtype = Column(String(100))
+    
+    # Failure rate data
+    failure_rate_fit = Column(Float, nullable=False)
+    failure_mode = Column(String(255), nullable=False)
+    failure_mode_distribution = Column(Float, nullable=False)
+    
+    # Single-point fault analysis
+    failure_cause = Column(Text)
+    violates_safety_goal = Column(Boolean, default=True)
+    effect_of_failure = Column(Text)
+    safety_mechanism = Column(String(255))
+    failure_mode_coverage = Column(String(20), default="None")
+    residual_fit = Column(Float, default=0.0)
+    
+    # Latent fault analysis
+    latent_fault_possible = Column(Boolean, default=True)
+    latent_failure_cause = Column(Text)
+    latent_safety_mechanism = Column(String(255))
+    latent_coverage = Column(String(20), default="None")
+    latent_fit = Column(Float, default=0.0)
+    
+    # Additional columns
+    custom_columns = Column(JSON, default=dict)
+    
+    # Removed: ai_confidence, ai_reasoning, processed_at, processing_time_ms
+    # No timestamps
+    
+    # Relationships
+    project = relationship("Project", back_populates="fmeda_rows")
+    component = relationship("Component")
+    
+    __table_args__ = (
+        Index('idx_fmeda_project', 'project_id'),
+        Index('idx_fmeda_component', 'component_id'),
+    )
+
+
+class MissionProfile(Base):
+    """Mission profiles for reliability calculations."""
+    __tablename__ = "mission_profiles"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String(255), nullable=False, unique=True)
+    description = Column(Text)
+    category = Column(String(50), default="automotive")  # automotive, custom, etc.
+    
+    # Mission phases (stored as JSON)
+    phases = Column(JSON, nullable=False)
+    
+    # Removed: lifetime_years, operating_hours_per_year, reference
+    
+    # Standard compliance
+    standard = Column(String(50), default="IEC_62380")
+    
+    # Flag to distinguish predefined vs user-created
+    is_custom = Column(Boolean, default=False)
+    
+    # Removed: created_by, created_at, updated_at
+    
+    # Relationships
+    projects = relationship("Project", back_populates="mission_profile")
+
+
+class IEC62380Parameters(Base):
+    """IEC 62380 standard parameters for FIT calculations."""
+    __tablename__ = "iec_parameters"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    component_type = Column(String(50), nullable=False)
+    component_subtype = Column(String(100), nullable=False)
+    parameter_name = Column(String(100), nullable=False)
+    parameter_value = Column(JSON, nullable=False)  # Can store formulas or values
+    description = Column(Text)
+    unit = Column(String(50))
+    
+    # No timestamps
+    
+    __table_args__ = (
+        UniqueConstraint('component_type', 'component_subtype', 'parameter_name'),
+        Index('idx_iec_component', 'component_type', 'component_subtype'),
+    )
+
+
+class FailureModeLibrary(Base):
+    """Library of failure modes and distributions from IEC 62380."""
+    __tablename__ = "failure_mode_library"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    component_type = Column(String(50), nullable=False)
+    component_subtype = Column(String(100))
+    failure_mode = Column(String(255), nullable=False)
+    distribution_percentage = Column(Float, nullable=False)
+    description = Column(Text)
+    source = Column(String(50), default="IEC_62380")
+    
+    # No timestamps
+    
+    __table_args__ = (
+        UniqueConstraint('component_type', 'component_subtype', 'failure_mode'),
+        Index('idx_failure_mode_component', 'component_type', 'component_subtype'),
+    )

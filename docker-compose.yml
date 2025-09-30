@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: fmeda_postgres
+    environment:
+      POSTGRES_DB: fmeda_db
+      POSTGRES_USER: fmeda_user
+      POSTGRES_PASSWORD: fmeda_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U fmeda_user -d fmeda_db" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - fmeda_network
+
+  ollama:
+    image: ollama/ollama
+    container_name: fmeda_ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    command: serve
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:11434/api/version" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - fmeda_network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fmeda_backend
+    environment:
+      DATABASE_URL: postgresql://fmeda_user:fmeda_pass@postgres:5432/fmeda_db
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: gpt-oss:20b
+      UPLOAD_DIR: /app/data/uploads
+      RESULTS_DIR: /app/data/results
+      ENVIRONMENT: development
+      CORS_ORIGINS: '["http://localhost:3000"]'
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - fmeda_network
+
+networks:
+  fmeda_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  ollama_data:

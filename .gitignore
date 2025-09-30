@@ -1,0 +1,192 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual Environments
+venv/
+ENV/
+env/
+.venv/
+.ENV/
+.env/
+
+# Testing
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# IDEs
+# VSCode
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+*.iws
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# pyenv
+.python-version
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.env
+!.env.example
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+postgres_data/
+
+# Docker
+docker-compose.override.yml
+.dockerignore
+
+# Project specific - FMEDA Tool
+data/uploads/*
+data/results/*
+!data/uploads/.gitkeep
+!data/results/.gitkeep
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# OS Files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# Backup files
+*.bak
+*.backup
+*.tmp
+*.temp
+*.swp
+*.swo
+
+# LLM Model files (if stored locally)
+# models/
+*.bin
+*.gguf
+*.ggml
+
+# Frontend (for future React development)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm
+.yarn-integrity
+frontend/build/
+frontend/dist/
+
+# Excel and data files
+*.xlsx
+*.xls
+*.csv
+!sample_data/*.csv
+!sample_data/*.xlsx
+
+# LTSpice files (except samples)
+*.raw
+*.log
+*.op.raw
+*.ac.raw
+*.tran.raw
+!sample_netlists/*.net
+!sample_netlists/*.asc
+
+# Certificates and secrets
+*.pem
+*.key
+*.crt
+*.cer
+*.pfx
+*.p12
+
+# Temporary files
+tmp/
+temp/
+cache/
+
+# Documentation build
+docs/_build/
+docs/.doctrees/
+site/
+
+# Alembic
+alembic/versions/*
+!alembic/versions/.gitkeep
+
+# Static files
+staticfiles/
+static/
+
+# Media files
+media/
+
+# Mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre
+.pyre/
+
+# pytype
+.pytype/
+
+# Cython
+cython_debug/
