@@ -13,7 +13,7 @@ import uvicorn
 
 from config.settings import settings
 from infrastructure.database.connection import db_manager
-from api.routers import health
+from api.routers import health, projects
 
 # Configure logging
 logging.basicConfig(
@@ -37,10 +37,36 @@ async def lifespan(app: FastAPI):
         logger.error("Failed to connect to database")
         raise RuntimeError("Database connection failed")
     
-    # Create tables if in development
+    # REBUILD TABLES FROM SCRATCH IN DEVELOPMENT
     if settings.is_development:
-        db_manager.create_tables()
-        logger.info("Database tables created/verified")
+        logger.warning("Dropping and recreating all database tables...")
+        from infrastructure.database.models import Base
+        from sqlalchemy import text
+        
+        # First, drop all tables with CASCADE to handle dependencies
+        with db_manager.engine.connect() as conn:
+            # Drop all tables in the correct order to avoid dependency issues
+            conn.execute(text("DROP TABLE IF EXISTS fmeda_rows CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS component_failure_modes CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS components CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS safety_requirements CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS safety_mechanisms CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS projects CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS mission_profiles CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS iec_parameters CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS failure_mode_library CASCADE"))
+            
+            # Drop any old tables from previous schema
+            conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_components CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_failure_modes CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS project_safety_mechanisms CASCADE"))
+            conn.commit()
+        
+        logger.info("Old tables dropped successfully")
+        
+        # Now create new tables
+        Base.metadata.create_all(bind=db_manager.engine)
+        logger.info("Database tables recreated successfully")
     
     logger.info(f"API started successfully in {settings.environment} mode")
     
@@ -50,7 +76,6 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down API...")
     db_manager.close()
     logger.info("API shutdown complete")
-
 
 # Create FastAPI application
 app = FastAPI(
@@ -95,7 +120,9 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 # Include routers
-app.include_router(health.router, tags=["health"])
+# app.include_router(health.router, tags=["health"])
+app.include_router(health.router, prefix="/api/v1")
+app.include_router(projects.router, prefix="/api/v1")
 # Will add more routers here as we build them:
 # app.include_router(projects.router, prefix=f"{settings.api_prefix}/projects", tags=["projects"])
 # app.include_router(components.router, prefix=f"{settings.api_prefix}/components", tags=["components"])
@@ -110,7 +137,6 @@ async def root() -> Dict[str, str]:
         "version": settings.api_version,
         "docs": "/docs" if settings.is_development else "Disabled in production"
     }
-
 
 if __name__ == "__main__":
     """Run the application directly for development."""

@@ -16,6 +16,7 @@ python-dotenv==1.0.0
 # File handling
 python-multipart==0.0.6
 aiofiles==23.2.1
+spicelib==1.4.6
 
 # Data processing
 pandas==2.1.3

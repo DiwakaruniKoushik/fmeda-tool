@@ -1,3 +1,6 @@
+# backend/infrastructure/database/models.py
+# Updated Component model with nodes and failure_modes
+
 """
 SQLAlchemy ORM models for PostgreSQL database.
 Maps domain models to database tables.
@@ -12,8 +15,7 @@ from sqlalchemy.orm import relationship, declarative_base
 from sqlalchemy.sql import func
 import uuid
 
-# Updated imports - only import the main ComponentType enum
-# Subtypes will be stored as strings in the database
+# Import the updated ComponentType enum with all SPICE types
 from domain.models.component import ComponentType
 
 Base = declarative_base()
@@ -54,6 +56,9 @@ class Project(Base):
     updated_at = Column(DateTime, onupdate=func.now())
     completed_at = Column(DateTime)
     
+    # Node dependencies (store the parsed netlist node-component mapping)
+    node_dependencies = Column(JSON, default=dict)
+    
     # Relationships
     components = relationship("Component", back_populates="project", cascade="all, delete-orphan")
     fmeda_rows = relationship("FMEDARow", back_populates="project", cascade="all, delete-orphan")
@@ -79,18 +84,23 @@ class Component(Base):
     name = Column(String(100), nullable=False)  # R1, C1, etc.
     type = Column(SQLEnum(ComponentType), nullable=False)
     subtype = Column(String(100))  # Store as string for flexibility
-    subcircuit = Column(String(255))
-    subcircuit_description = Column(Text)
+    subcircuit = Column(String(255))  # Name of subcircuit if applicable
+    subcircuit_description = Column(Text)  # Description of subcircuit
     
     # Electrical properties
     value = Column(Float)
     unit = Column(String(20))
     parameters = Column(JSON, default=dict)
-    connections = Column(JSON, default=dict)
+    
+    # Node connections - CHANGED from connections to nodes
+    nodes = Column(JSON, default=list)  # List of node names this component connects to
     
     # Reliability data
     fit_rate = Column(Float)
-    delta_tj = Column(Float)  # Junction temperature rise
+    delta_tj = Column(Float)  # Junction temperature rise (for transistors)
+    
+    # Failure modes - ADDED as JSON field for MVP
+    failure_modes = Column(JSON, default=dict)  # {failure_mode: distribution_percentage}
     
     # Validation
     needs_attention = Column(Boolean, default=False)
@@ -100,7 +110,6 @@ class Component(Base):
     
     # Relationships
     project = relationship("Project", back_populates="components")
-    failure_modes = relationship("ComponentFailureMode", back_populates="component", cascade="all, delete-orphan")
     
     # Unique constraint on project + name
     __table_args__ = (
@@ -111,7 +120,8 @@ class Component(Base):
 
 
 class ComponentFailureMode(Base):
-    """Failure modes for components."""
+    """DEPRECATED - Keeping for future use when we move away from JSON storage.
+    Currently failure modes are stored as JSON in Component.failure_modes field."""
     __tablename__ = "component_failure_modes"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -132,13 +142,9 @@ class ComponentFailureMode(Base):
     
     # No timestamps
     
-    # Relationships
-    component = relationship("Component", back_populates="failure_modes")
-    
     __table_args__ = (
         UniqueConstraint('component_id', 'mode'),
     )
-
 
 
 class SafetyMechanism(Base):
@@ -160,6 +166,7 @@ class SafetyMechanism(Base):
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
     )
+
 
 class SafetyRequirement(Base):
     """Safety requirements/goals for the project."""

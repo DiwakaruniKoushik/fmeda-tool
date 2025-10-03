@@ -148,7 +148,6 @@ class DatabaseManager:
 # Global database manager instance
 db_manager = DatabaseManager()
 
-
 # FastAPI dependency
 def get_db() -> Generator[Session, None, None]:
     """
@@ -159,4 +158,8 @@ def get_db() -> Generator[Session, None, None]:
         def get_items(db: Session = Depends(get_db)):
             return db.query(Item).all()
     """
-    return db_manager.get_db()
+    session = db_manager.SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()

@@ -11,13 +11,29 @@ import uuid
 
 
 class ComponentType(Enum):
-    """Standard electronic component types from IEC 62380."""
-    TRANSISTOR = "transistor"
-    CAPACITOR = "capacitor"
+    """All SPICE component types supported by the system"""
     RESISTOR = "resistor"
+    CAPACITOR = "capacitor"
     INDUCTOR = "inductor"
-    IC = "integrated_circuit"
-    UNKNOWN = "unknown"
+    COUPLED_INDUCTOR = "coupled_inductor"
+    SWITCH = "switch"
+    VOLTAGE_SOURCE = "voltage_source"
+    CURRENT_SOURCE = "current_source"
+    LINEAR_VCCS = "linear_voltage_controlled_current_source"  # G
+    LINEAR_VCVS = "linear_voltage_controlled_voltage_source"  # E
+    LINEAR_CCCS = "linear_current_controlled_current_source"  # F
+    LINEAR_CCVS = "linear_current_controlled_voltage_source"  # H
+    NON_LINEAR_DEPENDENT = "non_linear_dependent_source"  # B
+    LOSSLESS_TRANSMISSION = "lossless_transmission_line"  # T
+    LOSSY_TRANSMISSION = "lossy_transmission_line"  # O
+    UNIFORM_RC_LINE = "uniform_distributed_rc_line_lossy"  # U
+    JUNCTION_DIODE = "junction_diode"
+    BJT = "bipolar_junction_transistor"  # Q
+    JFET = "junction_field_effect_transistor"  # J
+    MOSFET = "mosfet"
+    MESFET = "mesfet"  # Z
+    SUBCIRCUIT = "subcircuit"  # X
+    UNKNOWN = "unknown"  # For unrecognized types
 
 # Separate subtype enums for each component type
 class TransistorSubtype(Enum):
@@ -66,7 +82,12 @@ ComponentSubtype = Union[
 
 # Mapping of component types to their valid subtype classes
 SUBTYPE_REGISTRY = {
-    ComponentType.TRANSISTOR: TransistorSubtype,
+    # Map all transistor types to TransistorSubtype
+    ComponentType.BJT: TransistorSubtype,
+    ComponentType.MOSFET: TransistorSubtype,
+    ComponentType.JFET: TransistorSubtype,
+    ComponentType.MESFET: TransistorSubtype,
+    # Other components
     ComponentType.CAPACITOR: CapacitorSubtype,
     ComponentType.RESISTOR: ResistorSubtype,
     ComponentType.INDUCTOR: InductorSubtype,
@@ -74,7 +95,12 @@ SUBTYPE_REGISTRY = {
 
 # Default subtypes for each component type
 DEFAULT_SUBTYPES = {
-    ComponentType.TRANSISTOR: TransistorSubtype.LOW_POWER,
+    # Transistor types
+    ComponentType.BJT: TransistorSubtype.LOW_POWER,
+    ComponentType.MOSFET: TransistorSubtype.LOW_POWER,
+    ComponentType.JFET: TransistorSubtype.LOW_POWER,
+    ComponentType.MESFET: TransistorSubtype.LOW_POWER,
+    # Other components
     ComponentType.CAPACITOR: CapacitorSubtype.FIXED_PLASTIC_PAPER,
     ComponentType.RESISTOR: ResistorSubtype.FIXED_LOW_DISSIPATION_FILM,
     ComponentType.INDUCTOR: InductorSubtype.STANDARD,
@@ -204,19 +230,25 @@ class ComponentFactory:
     @staticmethod
     def create_transistor(
         name: str,
+        transistor_type: ComponentType = ComponentType.BJT,  # Default to BJT
         subtype: Optional[TransistorSubtype] = None,
         delta_tj: Optional[float] = None,
         **kwargs
     ) -> Component:
         """Create a transistor component with type-safe subtype."""
+        # Validate it's a transistor type
+        valid_types = [ComponentType.BJT, ComponentType.MOSFET, ComponentType.JFET, ComponentType.MESFET]
+        if transistor_type not in valid_types:
+            transistor_type = ComponentType.BJT  # Default to BJT
+        
         return Component(
             name=name,
-            type=ComponentType.TRANSISTOR,
+            type=transistor_type,
             subtype=subtype or TransistorSubtype.LOW_POWER,
             delta_tj=delta_tj,
             **kwargs
         )
-    
+        
     @staticmethod
     def create_capacitor(
         name: str,
@@ -284,7 +316,11 @@ class ComponentFactory:
             'R': ComponentFactory.create_resistor,
             'C': ComponentFactory.create_capacitor,
             'L': ComponentFactory.create_inductor,
-            'Q': ComponentFactory.create_transistor,
+            'Q': lambda name, **kwargs: ComponentFactory.create_transistor(
+                name=name, 
+                transistor_type=ComponentType.BJT,  # Q prefix is typically BJT
+                **kwargs
+            ),
         }
         
         # Get the appropriate factory method
