@@ -3,7 +3,7 @@
 from typing import List, Dict, Any, Optional
 from uuid import UUID
 from datetime import datetime
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, validator, field_validator
 from enum import Enum
 
 from typing import Union
@@ -185,9 +185,16 @@ class ComponentBulkCreate(BaseModel):
 # ============= Safety Configuration Schemas =============
 
 class SafetyMechanismCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: str
-    typical_coverage_hints: Optional[str] = None
+    name: str = Field(..., min_length=1, max_length=255, description="Safety mechanism name")
+    description: str = Field(..., min_length=1, description="Detailed description of the safety mechanism")
+    
+    @field_validator('name', 'description')
+    @classmethod
+    def validate_not_empty(cls, v: str, info) -> str:
+        """Ensure fields are not empty or whitespace-only"""
+        if not v or not v.strip():
+            raise ValueError(f"{info.field_name} cannot be empty or contain only whitespace")
+        return v.strip()
 
 
 class SafetyMechanismResponse(BaseModel):
@@ -195,15 +202,22 @@ class SafetyMechanismResponse(BaseModel):
     project_id: UUID
     name: str
     description: str
-    typical_coverage_hints: Optional[str]
     
     class Config:
         from_attributes = True
 
 
 class SafetyRequirementCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: str
+    name: str = Field(..., min_length=1, max_length=255, description="Safety requirement name")
+    description: str = Field(..., min_length=1, description="Detailed description of the safety requirement")
+    
+    @field_validator('name', 'description')
+    @classmethod
+    def validate_not_empty(cls, v: str, info) -> str:
+        """Ensure fields are not empty or whitespace-only"""
+        if not v or not v.strip():
+            raise ValueError(f"{info.field_name} cannot be empty or contain only whitespace")
+        return v.strip()
 
 
 class SafetyRequirementResponse(BaseModel):
@@ -243,16 +257,19 @@ class MissionProfileResponse(BaseModel):
 class ProcessingRequest(BaseModel):
     """Request to start FMEDA processing"""
     use_cached_results: bool = False
-    parallel_processing: bool = False
+    notify_email: Optional[str] = None  # For future use
 
 
-class ProcessingStatus(BaseModel):
-    """Status of FMEDA processing"""
-    status: str
+class ProcessingStatusResponse(BaseModel):
+    """Status of FMEDA processing (for polling, not WebSocket)"""
+    project_id: UUID
+    status: str  # "idle", "processing", "completed", "error"
     progress: float  # 0-100
     current_component: Optional[str] = None
     message: Optional[str] = None
     errors: List[str] = []
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
 
 
 # ============= Export Schemas =============
@@ -262,3 +279,126 @@ class ExportRequest(BaseModel):
     format: str = "excel"  # Only excel for now
     include_metadata: bool = True
     custom_columns: Optional[List[str]] = None
+
+# ============= FMEDA Processing Schemas =============
+
+class FMEDARowCreate(BaseModel):
+    """Schema for creating FMEDA row (used for temporary results before commit)"""
+    component_id: UUID
+    safety_requirement_id: UUID
+    component_name: str
+    component_type: str
+    component_subtype: Optional[str] = None
+    failure_rate_fit: float = Field(..., gt=0, description="FIT rate must be positive")
+    failure_mode: str = Field(..., min_length=1)
+    failure_mode_distribution: float = Field(..., ge=0, le=100, description="Distribution 0-100%")
+    failure_cause: str = Field(..., min_length=1)
+    violates_safety_goal: bool = True
+    effect_of_failure: str = Field(..., min_length=1)
+    safety_mechanism_id: Optional[UUID] = None
+    failure_mode_coverage: str = Field(..., pattern="^(None|Low|Medium|High)$")
+    residual_fit: float = Field(..., ge=0)
+    latent_fault_possible: bool = True
+    latent_failure_cause: Optional[str] = None
+    latent_safety_mechanism_id: Optional[UUID] = None
+    latent_coverage: str = Field(..., pattern="^(None|Low|Medium|High)$")
+    latent_fit: float = Field(..., ge=0)
+
+
+class FMEDARowResponse(BaseModel):
+    """Schema for FMEDA row response"""
+    id: UUID
+    project_id: UUID
+    component_id: UUID
+    safety_requirement_id: UUID
+    component_name: str
+    component_type: str
+    component_subtype: Optional[str]
+    failure_rate_fit: float
+    failure_mode: str
+    failure_mode_distribution: float
+    failure_cause: str
+    violates_safety_goal: bool
+    effect_of_failure: str
+    safety_mechanism_id: Optional[UUID]
+    failure_mode_coverage: str
+    residual_fit: float
+    latent_fault_possible: bool
+    latent_failure_cause: Optional[str]
+    latent_safety_mechanism_id: Optional[UUID]
+    latent_coverage: str
+    latent_fit: float
+    custom_columns: Dict[str, Any] = {}
+    
+    class Config:
+        from_attributes = True
+
+
+class ProcessingStartResponse(BaseModel):
+    """Response when starting FMEDA processing"""
+    processing_id: str
+    websocket_url: str
+    total_components: int
+    total_failure_modes: int
+    total_safety_requirements: int
+    estimated_ai_calls: int
+    estimated_duration_minutes: Optional[float] = None
+    
+    @field_validator('estimated_ai_calls')
+    @classmethod
+    def validate_ai_calls(cls, v: int) -> int:
+        """Ensure AI calls is reasonable"""
+        if v > 10000:
+            raise ValueError("Estimated AI calls exceeds maximum (10000)")
+        return v
+
+
+class ProcessingProgressUpdate(BaseModel):
+    """WebSocket progress update message"""
+    type: str = "progress"
+    completed: int
+    total: int
+    percent: float
+    current_component: str
+    current_failure_mode: str
+    current_requirement: str
+    elapsed_seconds: Optional[float] = None
+    estimated_remaining_seconds: Optional[float] = None
+
+
+class ProcessingError(BaseModel):
+    """Error during processing"""
+    component: str
+    failure_mode: str
+    requirement: str
+    error: str
+
+
+class ProcessingCompleteMessage(BaseModel):
+    """WebSocket completion message"""
+    type: str = "complete"
+    total_rows: int
+    total_errors: int
+    errors: List[ProcessingError]
+    total_duration_seconds: float
+
+
+class ProcessingResultResponse(BaseModel):
+    """Complete processing results (sent via WebSocket)"""
+    rows: List[FMEDARowCreate]
+    errors: List[ProcessingError]
+    statistics: Dict[str, Any]
+
+
+class CommitFMEDARequest(BaseModel):
+    """Request to commit reviewed FMEDA rows"""
+    rows: List[FMEDARowCreate]
+    user_reviewed: bool = Field(default=True, description="Indicates user reviewed results")
+
+
+class CommitFMEDAResponse(BaseModel):
+    """Response after committing FMEDA rows"""
+    success: bool
+    rows_committed: int
+    project_id: UUID
+    metrics: Dict[str, float]

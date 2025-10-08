@@ -489,7 +489,7 @@ async def create_safety_mechanism(
         project_id=project_id,
         name=mechanism.name,
         description=mechanism.description,
-        typical_coverage_hints=mechanism.typical_coverage_hints
+        # typical_coverage_hints=mechanism.typical_coverage_hints
     )
     
     db.add(db_mechanism)

@@ -157,8 +157,6 @@ class SafetyMechanism(Base):
     # Safety mechanism fields
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
-    typical_single_point_coverage = Column(String(20))  # None, Low, Medium, High
-    typical_latent_coverage = Column(String(20))  # None, Low, Medium, High
     
     # Relationships
     project = relationship("Project", back_populates="safety_mechanisms")
@@ -198,8 +196,9 @@ class FMEDARow(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     component_id = Column(UUID(as_uuid=True), ForeignKey("components.id"), nullable=False)
+    safety_requirement_id = Column(UUID(as_uuid=True), ForeignKey("safety_requirements.id"), nullable=False)
     
-    # Component information
+    # Component information (duplicated for query performance)
     component_name = Column(String(100), nullable=False)
     component_type = Column(String(50), nullable=False)
     component_subtype = Column(String(100))
@@ -210,33 +209,42 @@ class FMEDARow(Base):
     failure_mode_distribution = Column(Float, nullable=False)
     
     # Single-point fault analysis
-    failure_cause = Column(Text)
-    violates_safety_goal = Column(Boolean, default=True)
-    effect_of_failure = Column(Text)
-    safety_mechanism = Column(String(255))
-    failure_mode_coverage = Column(String(20), default="None")
-    residual_fit = Column(Float, default=0.0)
+    failure_cause = Column(Text, nullable=False)
+    violates_safety_goal = Column(Boolean, default=True, nullable=False)
+    effect_of_failure = Column(Text, nullable=False)
+    safety_mechanism_id = Column(UUID(as_uuid=True), ForeignKey("safety_mechanisms.id"), nullable=True)
+    failure_mode_coverage = Column(String(20), default="None", nullable=False)
+    residual_fit = Column(Float, default=0.0, nullable=False)
     
     # Latent fault analysis
-    latent_fault_possible = Column(Boolean, default=True)
-    latent_failure_cause = Column(Text)
-    latent_safety_mechanism = Column(String(255))
-    latent_coverage = Column(String(20), default="None")
-    latent_fit = Column(Float, default=0.0)
+    latent_fault_possible = Column(Boolean, default=True, nullable=False)
+    latent_failure_cause = Column(Text, nullable=True)
+    latent_safety_mechanism_id = Column(UUID(as_uuid=True), ForeignKey("safety_mechanisms.id"), nullable=True)
+    latent_coverage = Column(String(20), default="None", nullable=False)
+    latent_fit = Column(Float, default=0.0, nullable=False)
     
     # Additional columns
     custom_columns = Column(JSON, default=dict)
     
-    # Removed: ai_confidence, ai_reasoning, processed_at, processing_time_ms
-    # No timestamps
-    
     # Relationships
     project = relationship("Project", back_populates="fmeda_rows")
     component = relationship("Component")
+    safety_requirement = relationship("SafetyRequirement")
+    safety_mechanism = relationship(
+        "SafetyMechanism", 
+        foreign_keys=[safety_mechanism_id],
+        backref="primary_fmeda_rows"
+    )
+    latent_safety_mechanism = relationship(
+        "SafetyMechanism", 
+        foreign_keys=[latent_safety_mechanism_id],
+        backref="latent_fmeda_rows"
+    )
     
     __table_args__ = (
         Index('idx_fmeda_project', 'project_id'),
         Index('idx_fmeda_component', 'component_id'),
+        Index('idx_fmeda_requirement', 'safety_requirement_id'),
     )
 
 

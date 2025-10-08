@@ -1,3 +1,5 @@
+# backend/api/routers/health.py
+
 """
 Health check endpoints for monitoring and status.
 """

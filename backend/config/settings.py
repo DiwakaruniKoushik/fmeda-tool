@@ -48,10 +48,13 @@ class Settings(BaseSettings):
     
     # Ollama Settings (Default provider)
     ollama_host: str = Field(default="http://localhost:11434", env="OLLAMA_HOST")
-    ollama_model: str = Field(default="gpt-oss:20b", env="OLLAMA_MODEL")
-    ollama_temperature: float = Field(default=0.3, env="OLLAMA_TEMPERATURE")
-    ollama_max_tokens: int = Field(default=2000, env="OLLAMA_MAX_TOKENS")
-    ollama_timeout: int = Field(default=60, env="OLLAMA_TIMEOUT")  # Seconds
+    # ollama_model: str = Field(default="gpt-oss:20b", env="OLLAMA_MODEL")
+    ollama_model: str = Field(default="llama3.2:3b", env="OLLAMA_MODEL")
+    ollama_temperature: float = Field(default=0.1, env="OLLAMA_TEMPERATURE")
+    # ollama_max_tokens: int = Field(default=2000, env="OLLAMA_MAX_TOKENS")
+    ollama_max_tokens: int = Field(default=128000, env="OLLAMA_MAX_TOKENS")
+    # ollama_timeout: int = Field(default=60, env="OLLAMA_TIMEOUT")  # Seconds
+    ollama_timeout: int = Field(default=300, env="OLLAMA_TIMEOUT")  # Seconds
     
     # OpenAI Settings (Alternative provider)
     openai_api_key: Optional[str] = Field(default=None, env="OPENAI_API_KEY")

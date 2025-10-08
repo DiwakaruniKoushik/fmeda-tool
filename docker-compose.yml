@@ -44,7 +44,8 @@ services:
     environment:
       DATABASE_URL: postgresql://fmeda_user:fmeda_pass@postgres:5432/fmeda_db
       OLLAMA_HOST: http://ollama:11434
-      OLLAMA_MODEL: gpt-oss:20b
+      # OLLAMA_MODEL: gpt-oss:20b
+      OLLAMA_MODEL: llama3.2:3b
       UPLOAD_DIR: /app/data/uploads
       RESULTS_DIR: /app/data/results
       ENVIRONMENT: development
