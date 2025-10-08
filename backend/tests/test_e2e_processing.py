@@ -12,7 +12,7 @@ import json
 
 from infrastructure.database.connection import db_manager
 from infrastructure.database.models import (
-    Project, Component, SafetyRequirement, SafetyMechanism
+    Project, Component, SafetyGoal, SafetyMechanism
 )
 from domain.models.component import ComponentType
 from domain.services.fmeda_processor import FMEDAProcessor
@@ -66,13 +66,13 @@ def small_test_project():
         db.add_all([r1, c1])
         db.flush()
         
-        # Create safety requirement
-        requirement = SafetyRequirement(
+        # Create safety goal
+        goal = SafetyGoal(
             project_id=project.id,
             name="SR1: No unintended acceleration",
             description="The system shall prevent unintended vehicle acceleration under all conditions"
         )
-        db.add(requirement)
+        db.add(goal)
         db.flush()
         
         # Create 3 safety mechanisms
@@ -102,7 +102,7 @@ def small_test_project():
         yield {
             "project": project,
             "components": [r1, c1],
-            "requirement": requirement,
+            "goal": goal,
             "mechanisms": mechanisms
         }
         
@@ -162,7 +162,7 @@ class TestEndToEndWithMockLLM:
                 )
                 
                 # Validate results
-                # 2 components × 2 failure modes × 1 requirement = 4 rows
+                # 2 components × 2 failure modes × 1 goal = 4 rows
                 assert len(results) == 4
                 assert len(errors) == 0
                 

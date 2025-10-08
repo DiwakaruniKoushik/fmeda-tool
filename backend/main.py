@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
             conn.execute(text("DROP TABLE IF EXISTS fmeda_rows CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS component_failure_modes CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS components CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS safety_requirements CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS safety_goals CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS safety_mechanisms CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS projects CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS mission_profiles CASCADE"))

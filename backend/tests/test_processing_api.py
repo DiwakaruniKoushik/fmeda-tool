@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from main import app
 from infrastructure.database.connection import db_manager
 from infrastructure.database.models import (
-    Project, Component, SafetyRequirement, SafetyMechanism
+    Project, Component, SafetyGoal, SafetyMechanism
 )
 from domain.models.component import ComponentType
 
@@ -45,13 +45,13 @@ def setup_test_project():
         db.add(component)
         db.flush()
         
-        # Create safety requirement
-        requirement = SafetyRequirement(
+        # Create safety goal
+        goal = SafetyGoal(
             project_id=project.id,
             name="SR1",
             description="No unintended acceleration"
         )
-        db.add(requirement)
+        db.add(goal)
         db.flush()
         
         # Create 5 safety mechanisms
@@ -70,7 +70,7 @@ def setup_test_project():
         yield {
             "project_id": str(project.id),
             "component_id": str(component.id),
-            "requirement_id": str(requirement.id),
+            "goal_id": str(goal.id),
             "mechanism_ids": [str(m.id) for m in mechanisms]
         }
         
@@ -95,8 +95,8 @@ class TestProcessingEndpoints:
         assert "websocket_url" in data
         assert data["total_components"] == 1
         assert data["total_failure_modes"] == 2
-        assert data["total_safety_requirements"] == 1
-        assert data["estimated_ai_calls"] == 2  # 2 failure modes * 1 requirement
+        assert data["total_safety_goals"] == 1
+        assert data["estimated_ai_calls"] == 2  # 2 failure modes * 1 goal
     
     def test_start_processing_project_not_found(self):
         """Test starting processing with non-existent project"""
@@ -146,12 +146,12 @@ class TestProcessingEndpoints:
             )
             db.add(component)
             
-            requirement = SafetyRequirement(
+            goal = SafetyGoal(
                 project_id=project.id,
                 name="SR1",
                 description="Test"
             )
-            db.add(requirement)
+            db.add(goal)
             
             # Only 3 mechanisms
             for i in range(3):
@@ -183,7 +183,7 @@ class TestCommitEndpoint:
         rows = [
             {
                 "component_id": setup_test_project["component_id"],
-                "safety_requirement_id": setup_test_project["requirement_id"],
+                "safety_goal_id": setup_test_project["goal_id"],
                 "component_name": "R1",
                 "component_type": "resistor",
                 "component_subtype": "fixed_low_dissipation_film",
@@ -231,7 +231,7 @@ class TestCommitEndpoint:
         rows = [
             {
                 "component_id": setup_test_project["component_id"],
-                "safety_requirement_id": setup_test_project["requirement_id"],
+                "safety_goal_id": setup_test_project["goal_id"],
                 "component_name": "R1",
                 "component_type": "resistor",
                 "component_subtype": None,

@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from infrastructure.database.models import (
-    Project, Component, SafetyRequirement, SafetyMechanism, FMEDARow
+    Project, Component, SafetyGoal, SafetyMechanism, FMEDARow
 )
 from domain.models.component import ComponentType
 from infrastructure.database.connection import db_manager
@@ -46,13 +46,13 @@ def test_fmeda_row_relationships(db_session: Session):
     db_session.add(component)
     db_session.flush()
     
-    # Create safety requirement
-    requirement = SafetyRequirement(
+    # Create safety goal
+    goal = SafetyGoal(
         project_id=project.id,
         name="SR1",
         description="System shall not cause unintended acceleration"
     )
-    db_session.add(requirement)
+    db_session.add(goal)
     db_session.flush()
     
     # Create safety mechanisms
@@ -73,7 +73,7 @@ def test_fmeda_row_relationships(db_session: Session):
     fmeda_row = FMEDARow(
         project_id=project.id,
         component_id=component.id,
-        safety_requirement_id=requirement.id,
+        safety_goal_id=goal.id,
         component_name=component.name,
         component_type=component.type.value,
         component_subtype=component.subtype,
@@ -100,7 +100,7 @@ def test_fmeda_row_relationships(db_session: Session):
     
     assert fmeda_row.project.id == project.id
     assert fmeda_row.component.id == component.id
-    assert fmeda_row.safety_requirement.id == requirement.id
+    assert fmeda_row.safety_goal.id == goal.id
     assert fmeda_row.safety_mechanism.id == mechanism1.id
     assert fmeda_row.latent_safety_mechanism.id == mechanism2.id
     
@@ -130,19 +130,19 @@ def test_fmeda_row_nullable_mechanisms(db_session: Session):
     db_session.add(component)
     db_session.flush()
     
-    requirement = SafetyRequirement(
+    goal = SafetyGoal(
         project_id=project.id,
         name="SR1",
-        description="Test requirement"
+        description="Test goal"
     )
-    db_session.add(requirement)
+    db_session.add(goal)
     db_session.flush()
     
     # FMEDA row with no mechanisms (None coverage)
     fmeda_row = FMEDARow(
         project_id=project.id,
         component_id=component.id,
-        safety_requirement_id=requirement.id,
+        safety_goal_id=goal.id,
         component_name=component.name,
         component_type=component.type.value,
         failure_rate_fit=5.0,
@@ -189,18 +189,18 @@ def test_cascade_delete(db_session: Session):
         fit_rate=10.0,
         failure_modes={"Open": 100.0}
     )
-    requirement = SafetyRequirement(
+    goal = SafetyGoal(
         project_id=project.id,
         name="SR1",
         description="Test"
     )
-    db_session.add_all([component, requirement])
+    db_session.add_all([component, goal])
     db_session.flush()
     
     fmeda_row = FMEDARow(
         project_id=project.id,
         component_id=component.id,
-        safety_requirement_id=requirement.id,
+        safety_goal_id=goal.id,
         component_name="R1",
         component_type="resistor",
         failure_rate_fit=10.0,

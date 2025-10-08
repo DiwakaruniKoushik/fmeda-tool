@@ -6,7 +6,7 @@ import pytest
 from uuid import uuid4
 
 from domain.services.prompt_builder import FMEDAPromptBuilder
-from infrastructure.database.models import Component, SafetyRequirement, SafetyMechanism
+from infrastructure.database.models import Component, SafetyGoal, SafetyMechanism
 from domain.models.component import ComponentType
 
 
@@ -107,7 +107,7 @@ class TestFMEDAPrompt:
             failure_modes={"Open": 100.0}
         )
         
-        requirement = SafetyRequirement(
+        goal = SafetyGoal(
             id=uuid4(),
             project_id=uuid4(),
             name="SR1",
@@ -130,7 +130,7 @@ class TestFMEDAPrompt:
             component=component,
             failure_mode="Open circuit",
             failure_distribution=100.0,
-            safety_requirement=requirement,
+            safety_goal=goal,
             safety_mechanisms=mechanisms,
             circuit_context=circuit_context
         )
@@ -144,8 +144,8 @@ class TestFMEDAPrompt:
         assert "CIRCUIT CONTEXT:" in prompt
         assert circuit_context in prompt
         
-        assert "SAFETY REQUIREMENT TO EVALUATE:" in prompt
-        assert "SR1" in prompt
+        assert "SAFETY GOAL TO EVALUATE:" in prompt
+        assert "SG1" in prompt
         assert "No unintended acceleration" in prompt
         
         assert "SAFETY MECHANISMS AVAILABLE" in prompt
@@ -172,11 +172,11 @@ class TestFMEDAPrompt:
             fit_rate=5.0
         )
         
-        requirement = SafetyRequirement(
+        goal = SafetyGoal(
             id=uuid4(),
             project_id=uuid4(),
-            name="SR1",
-            description="Test requirement"
+            name="SG1",
+            description="Test goal"
         )
         
         mech_ids = [uuid4() for _ in range(5)]
@@ -194,7 +194,7 @@ class TestFMEDAPrompt:
             component=component,
             failure_mode="Short circuit",
             failure_distribution=50.0,
-            safety_requirement=requirement,
+            safety_goal=goal,
             safety_mechanisms=mechanisms,
             circuit_context="Test context"
         )

@@ -9,7 +9,7 @@ from unittest.mock import Mock, AsyncMock, patch
 
 from domain.services.fmeda_processor import FMEDAProcessor
 from infrastructure.database.models import (
-    Project, Component, SafetyRequirement, SafetyMechanism
+    Project, Component, SafetyGoal, SafetyMechanism
 )
 from domain.models.component import ComponentType
 

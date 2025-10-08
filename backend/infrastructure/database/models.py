@@ -63,7 +63,7 @@ class Project(Base):
     components = relationship("Component", back_populates="project", cascade="all, delete-orphan")
     fmeda_rows = relationship("FMEDARow", back_populates="project", cascade="all, delete-orphan")
     safety_mechanisms = relationship("SafetyMechanism", back_populates="project", cascade="all, delete-orphan")
-    safety_requirements = relationship("SafetyRequirement", back_populates="project", cascade="all, delete-orphan")
+    safety_goals = relationship("SafetyGoal", back_populates="project", cascade="all, delete-orphan")
     mission_profile = relationship("MissionProfile", back_populates="projects")
     
     # Indexes for common queries
@@ -166,9 +166,9 @@ class SafetyMechanism(Base):
     )
 
 
-class SafetyRequirement(Base):
-    """Safety requirements/goals for the project."""
-    __tablename__ = "safety_requirements"
+class SafetyGoal(Base):
+    """Safety goals for the project."""
+    __tablename__ = "safety_goals"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
@@ -182,7 +182,7 @@ class SafetyRequirement(Base):
     # No timestamps
     
     # Relationships
-    project = relationship("Project", back_populates="safety_requirements")
+    project = relationship("Project", back_populates="safety_goals")
     
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
@@ -196,7 +196,7 @@ class FMEDARow(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     component_id = Column(UUID(as_uuid=True), ForeignKey("components.id"), nullable=False)
-    safety_requirement_id = Column(UUID(as_uuid=True), ForeignKey("safety_requirements.id"), nullable=False)
+    safety_goal_id = Column(UUID(as_uuid=True), ForeignKey("safety_goals.id"), nullable=False)
     
     # Component information (duplicated for query performance)
     component_name = Column(String(100), nullable=False)
@@ -229,7 +229,7 @@ class FMEDARow(Base):
     # Relationships
     project = relationship("Project", back_populates="fmeda_rows")
     component = relationship("Component")
-    safety_requirement = relationship("SafetyRequirement")
+    safety_goal = relationship("SafetyGoal")
     safety_mechanism = relationship(
         "SafetyMechanism", 
         foreign_keys=[safety_mechanism_id],
@@ -244,7 +244,7 @@ class FMEDARow(Base):
     __table_args__ = (
         Index('idx_fmeda_project', 'project_id'),
         Index('idx_fmeda_component', 'component_id'),
-        Index('idx_fmeda_requirement', 'safety_requirement_id'),
+        Index('idx_fmeda_goal', 'safety_goal_id'),
     )
 
 

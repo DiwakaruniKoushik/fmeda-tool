@@ -68,14 +68,14 @@ class SafetyMechanism:
 
 
 @dataclass
-class SafetyRequirement:
+class SafetyGoal:
     """
-    Represents a safety requirement/goal for the system.
-    AI will determine if failures violate this requirement based on descriptions.
+    Represents a safety goal for the system.
+    AI will determine if failures violate this goal based on descriptions.
     """
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     name: str = ""  # e.g., "No unintended acceleration"
-    description: str = ""  # Detailed requirement description
+    description: str = ""  # Detailed goal description
 
 
 @dataclass
@@ -119,7 +119,7 @@ class FMEDARow:
     def calculate_residual_fit(self) -> float:
         """
         Calculate single-point/residual FIT.
-        Formula: FIT × Distribution × (1 - Single-Point Coverage)
+        Formula: FIT x Distribution x (1 - Single-Point Coverage)
         
         Uses SinglePointCoverageLevel percentages:
         - None: 0%, Low: 60%, Medium: 90%, High: 99%
@@ -196,7 +196,7 @@ class FMEDAProject:
     # Collections
     components: List[Component] = field(default_factory=list)
     safety_mechanisms: List[SafetyMechanism] = field(default_factory=list)
-    safety_requirements: List[SafetyRequirement] = field(default_factory=list)
+    safety_goals: List[SafetyGoal] = field(default_factory=list)
     fmeda_rows: List[FMEDARow] = field(default_factory=list)
     
     # Subcircuit definitions

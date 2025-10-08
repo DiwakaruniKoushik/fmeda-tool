@@ -10,7 +10,7 @@ import asyncio
 
 from sqlalchemy.orm import Session
 from infrastructure.database.models import (
-    Project, Component, SafetyRequirement, SafetyMechanism
+    Project, Component, SafetyGoal, SafetyMechanism
 )
 from infrastructure.llm.client_factory import get_llm_client
 from infrastructure.llm.base_client import ProcessingError
@@ -65,7 +65,7 @@ class FMEDAProcessor:
         This is the main entry point that:
         1. Loads all project data
         2. Validates prerequisites
-        3. Processes each component/failure mode/requirement combination
+        3. Processes each component/failure mode/goal combination
         4. Collects results and errors
         
         Args:
@@ -92,8 +92,8 @@ class FMEDAProcessor:
             Component.project_id == project_id
         ).all()
         
-        requirements = self.db.query(SafetyRequirement).filter(
-            SafetyRequirement.project_id == project_id
+        goals = self.db.query(SafetyGoal).filter(
+            SafetyGoal.project_id == project_id
         ).all()
         
         mechanisms = self.db.query(SafetyMechanism).filter(
@@ -104,9 +104,9 @@ class FMEDAProcessor:
         if not components:
             raise ValueError("Project has no components to analyze")
 
-        if not (1 <= len(requirements) <= 3):
+        if not (1 <= len(goals) <= 3):
             raise ValueError(
-                f"Project must have 1-3 safety requirements, found {len(requirements)}"
+                f"Project must have 1-3 safety goals, found {len(goals)}"
             )
         
         if not (1 <= len(mechanisms) <= 5):
@@ -118,12 +118,12 @@ class FMEDAProcessor:
         total_failure_modes = sum(
             len(c.failure_modes) for c in components if c.failure_modes
         )
-        total_calls = total_failure_modes * len(requirements)
+        total_calls = total_failure_modes * len(goals)
         
         logger.info(
             f"Processing {len(components)} components, "
             f"{total_failure_modes} failure modes, "
-            f"{len(requirements)} requirements = {total_calls} AI calls"
+            f"{len(goals)} goals = {total_calls} AI calls"
         )
         
         # Initialize results
@@ -132,7 +132,7 @@ class FMEDAProcessor:
         completed = 0
         
         # Process each combination
-        for requirement in requirements:
+        for goal in goals:
             for component in components:
                 if not component.failure_modes:
                     logger.warning(f"Component {component.name} has no failure modes, skipping")
@@ -154,14 +154,14 @@ class FMEDAProcessor:
                             component=component,
                             failure_mode=failure_mode,
                             failure_distribution=distribution,
-                            safety_requirement=requirement,
+                            safety_goal=goal,
                             safety_mechanisms=mechanisms,
                             circuit_context=circuit_context
                         )
                         
                         # Call LLM with retry logic
                         logger.debug(
-                            f"Calling LLM for {component.name}/{failure_mode}/{requirement.name}"
+                            f"Calling LLM for {component.name}/{failure_mode}/{goal.name}"
                         )
                         ai_response = await self.llm_client.generate_json(prompt)
                         
@@ -188,7 +188,7 @@ class FMEDAProcessor:
                         # Create FMEDA row
                         fmeda_row = FMEDARowCreate(
                             component_id=component.id,
-                            safety_requirement_id=requirement.id,
+                            safety_goal_id=goal.id,
                             component_name=component.name,
                             component_type=component.type.value,
                             component_subtype=component.subtype,
@@ -212,7 +212,7 @@ class FMEDAProcessor:
                         
                         call_elapsed = time.time() - call_start
                         logger.info(
-                            f"✓ Processed {component.name}/{failure_mode}/{requirement.name} "
+                            f"✓ Processed {component.name}/{failure_mode}/{goal.name} "
                             f"in {call_elapsed:.2f}s"
                         )
                         
@@ -221,7 +221,7 @@ class FMEDAProcessor:
                         error_info = {
                             "component": component.name,
                             "failure_mode": failure_mode,
-                            "requirement": requirement.name,
+                            "goal": goal.name,
                             "error": f"LLM processing failed: {str(e)}"
                         }
                         errors.append(error_info)
@@ -232,7 +232,7 @@ class FMEDAProcessor:
                         error_info = {
                             "component": component.name,
                             "failure_mode": failure_mode,
-                            "requirement": requirement.name,
+                            "goal": goal.name,
                             "error": f"Unexpected error: {str(e)}"
                         }
                         errors.append(error_info)
@@ -257,7 +257,7 @@ class FMEDAProcessor:
                                 "percent": (completed / total_calls) * 100,
                                 "current_component": component.name,
                                 "current_failure_mode": failure_mode,
-                                "current_requirement": requirement.name,
+                                "current_goal": goal.name,
                                 "elapsed_seconds": elapsed_total,
                                 "estimated_remaining_seconds": estimated_remaining
                             })

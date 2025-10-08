@@ -10,7 +10,7 @@ import logging
 
 from infrastructure.database.connection import get_db
 from infrastructure.database.models import (
-    Project, Component, SafetyMechanism, SafetyRequirement,
+    Project, Component, SafetyMechanism, SafetyGoal,
     FailureModeLibrary, MissionProfile
 )
 from domain.services.netlist_parser import parse_netlist_content
@@ -19,7 +19,7 @@ from api.schemas import (
     ProjectCreate, ProjectResponse, ProjectUpdate,
     ComponentResponse, ComponentUpdate, ComponentBulkUpdate,
     SafetyMechanismCreate, SafetyMechanismResponse,
-    SafetyRequirementCreate, SafetyRequirementResponse,
+    SafetyGoalCreate, SafetyGoalResponse,
     NetlistParseResponse, ComponentBulkCreate,
     SubcircuitDefinition
 )
@@ -511,52 +511,52 @@ async def get_safety_mechanisms(
     return [SafetyMechanismResponse.model_validate(m) for m in mechanisms]
 
 
-@router.post("/{project_id}/safety-requirements", response_model=SafetyRequirementResponse)
-async def create_safety_requirement(
+@router.post("/{project_id}/safety-goals", response_model=SafetyGoalResponse)
+async def create_safety_goal(
     project_id: UUID,
-    requirement: SafetyRequirementCreate,
+    goal: SafetyGoalCreate,
     db: Session = Depends(get_db)
-) -> SafetyRequirementResponse:
-    """Add a safety requirement to the project"""
+) -> SafetyGoalResponse:
+    """Add a safety goal to the project"""
     # Verify project exists
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    # Check requirement count limit (max 3 per project)
-    existing_count = db.query(SafetyRequirement).filter(
-        SafetyRequirement.project_id == project_id
+    # Check goal count limit (max 3 per project)
+    existing_count = db.query(SafetyGoal).filter(
+        SafetyGoal.project_id == project_id
     ).count()
     
     if existing_count >= 3:
         raise HTTPException(
             status_code=400,
-            detail="Maximum 3 safety requirements allowed per project"
+            detail="Maximum 3 safety goals allowed per project"
         )
     
-    db_requirement = SafetyRequirement(
+    db_goal = SafetyGoal(
         project_id=project_id,
-        name=requirement.name,
-        description=requirement.description
+        name=goal.name,
+        description=goal.description
     )
     
-    db.add(db_requirement)
+    db.add(db_goal)
     db.commit()
-    db.refresh(db_requirement)
+    db.refresh(db_goal)
     
-    return SafetyRequirementResponse.model_validate(db_requirement)
+    return SafetyGoalResponse.model_validate(db_goal)
 
 
-@router.get("/{project_id}/safety-requirements", response_model=List[SafetyRequirementResponse])
-async def get_safety_requirements(
+@router.get("/{project_id}/safety-goals", response_model=List[SafetyGoalResponse])
+async def get_safety_goals(
     project_id: UUID,
     db: Session = Depends(get_db)
-) -> List[SafetyRequirementResponse]:
-    """Get all safety requirements for a project"""
-    requirements = db.query(SafetyRequirement).filter(
-        SafetyRequirement.project_id == project_id
+) -> List[SafetyGoalResponse]:
+    """Get all safety goals for a project"""
+    goals = db.query(SafetyGoal).filter(
+        SafetyGoal.project_id == project_id
     ).all()
-    return [SafetyRequirementResponse.model_validate(r) for r in requirements]
+    return [SafetyGoalResponse.model_validate(r) for r in goals]
 
 
 @router.post("/{project_id}/subcircuits", response_model=Dict[str, str])

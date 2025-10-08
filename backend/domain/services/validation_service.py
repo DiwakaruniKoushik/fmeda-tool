@@ -191,7 +191,7 @@ class ValidationService:
             )
         
         # 2. Check for safety configuration
-        # Note: Safety mechanisms and requirements are stored as relationships
+        # Note: Safety mechanisms and goals are stored as relationships
         # You would need to query them separately if needed
         # For now, we'll skip this check since it requires DB access
         

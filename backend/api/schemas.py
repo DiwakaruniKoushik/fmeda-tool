@@ -207,9 +207,9 @@ class SafetyMechanismResponse(BaseModel):
         from_attributes = True
 
 
-class SafetyRequirementCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255, description="Safety requirement name")
-    description: str = Field(..., min_length=1, description="Detailed description of the safety requirement")
+class SafetyGoalCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255, description="Safety goal name")
+    description: str = Field(..., min_length=1, description="Detailed description of the safety goal")
     
     @field_validator('name', 'description')
     @classmethod
@@ -220,7 +220,7 @@ class SafetyRequirementCreate(BaseModel):
         return v.strip()
 
 
-class SafetyRequirementResponse(BaseModel):
+class SafetyGoalResponse(BaseModel):
     id: UUID
     project_id: UUID
     name: str
@@ -285,7 +285,7 @@ class ExportRequest(BaseModel):
 class FMEDARowCreate(BaseModel):
     """Schema for creating FMEDA row (used for temporary results before commit)"""
     component_id: UUID
-    safety_requirement_id: UUID
+    safety_goal_id: UUID
     component_name: str
     component_type: str
     component_subtype: Optional[str] = None
@@ -310,7 +310,7 @@ class FMEDARowResponse(BaseModel):
     id: UUID
     project_id: UUID
     component_id: UUID
-    safety_requirement_id: UUID
+    safety_goal_id: UUID
     component_name: str
     component_type: str
     component_subtype: Optional[str]
@@ -340,7 +340,7 @@ class ProcessingStartResponse(BaseModel):
     websocket_url: str
     total_components: int
     total_failure_modes: int
-    total_safety_requirements: int
+    total_safety_goals: int
     estimated_ai_calls: int
     estimated_duration_minutes: Optional[float] = None
     
@@ -361,7 +361,7 @@ class ProcessingProgressUpdate(BaseModel):
     percent: float
     current_component: str
     current_failure_mode: str
-    current_requirement: str
+    current_goal: str
     elapsed_seconds: Optional[float] = None
     estimated_remaining_seconds: Optional[float] = None
 
@@ -370,7 +370,7 @@ class ProcessingError(BaseModel):
     """Error during processing"""
     component: str
     failure_mode: str
-    requirement: str
+    goal: str
     error: str
 
 

@@ -6,7 +6,7 @@ from typing import List, Dict
 from uuid import UUID
 import logging
 
-from infrastructure.database.models import Component, SafetyRequirement, SafetyMechanism
+from infrastructure.database.models import Component, SafetyGoal, SafetyMechanism
 from config.iso_26262_tables import get_iso_tables_for_component, format_iso_tables_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ class FMEDAPromptBuilder:
         component: Component,
         failure_mode: str,
         failure_distribution: float,
-        safety_requirement: SafetyRequirement,
+        safety_goal: SafetyGoal,
         safety_mechanisms: List[SafetyMechanism],
         circuit_context: str
     ) -> str:
@@ -93,7 +93,7 @@ class FMEDAPromptBuilder:
             component: Component being analyzed
             failure_mode: Specific failure mode (e.g., "Open circuit")
             failure_distribution: Percentage of this failure mode
-            safety_requirement: Safety requirement to evaluate against
+            safety_goal: Safety goal to evaluate against
             safety_mechanisms: List of 1-5 safety mechanisms
             circuit_context: Pre-built circuit context string
             
@@ -142,9 +142,9 @@ COMPONENT INFORMATION:
 CIRCUIT CONTEXT:
 {circuit_context}
 
-SAFETY REQUIREMENT TO EVALUATE:
-{safety_requirement.name}
-{safety_requirement.description}
+SAFETY GOAL TO EVALUATE:
+{safety_goal.name}
+{safety_goal.description}
 
 SAFETY MECHANISMS AVAILABLE (you must evaluate all {len(safety_mechanisms)}):
 {chr(10).join(mechanisms_text)}
@@ -193,7 +193,7 @@ CRITICAL: Your response must be ONLY the JSON object above. No explanations, no 
 #         component: Component,
 #         failure_mode: str,
 #         failure_distribution: float,
-#         safety_requirement: SafetyRequirement,
+#         safety_goal: SafetyGoal,
 #         safety_mechanisms: List[SafetyMechanism],
 #         circuit_context: str
 #     ) -> str:
@@ -204,7 +204,7 @@ CRITICAL: Your response must be ONLY the JSON object above. No explanations, no 
 #             component: Component being analyzed
 #             failure_mode: Specific failure mode (e.g., "Open circuit")
 #             failure_distribution: Percentage of this failure mode
-#             safety_requirement: Safety requirement to evaluate against
+#             safety_goal: Safety goal to evaluate against
 #             safety_mechanisms: List of 1-5 safety mechanisms
 #             circuit_context: Pre-built circuit context string
             
@@ -253,9 +253,9 @@ CRITICAL: Your response must be ONLY the JSON object above. No explanations, no 
 # CIRCUIT CONTEXT:
 # {circuit_context}
 
-# SAFETY REQUIREMENT TO EVALUATE:
-# {safety_requirement.name}
-# {safety_requirement.description}
+# SAFETY GOAL TO EVALUATE:
+# {safety_goal.name}
+# {safety_goal.description}
 
 # SAFETY MECHANISMS AVAILABLE (you must evaluate all {len(safety_mechanisms)}):
 # {chr(10).join(mechanisms_text)}

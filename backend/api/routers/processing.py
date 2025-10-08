@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from infrastructure.database.connection import get_db
 from infrastructure.database.models import (
-    Project, Component, SafetyRequirement, SafetyMechanism,
+    Project, Component, SafetyGoal, SafetyMechanism,
     FMEDARow as DBFMEDARow
 )
 from domain.services.fmeda_processor import FMEDAProcessor
@@ -46,7 +46,7 @@ async def start_processing(
     
     Prerequisites:
     - Project must have components with FIT rates and failure modes
-    - Project must have 1-3 safety requirements
+    - Project must have 1-3 safety goals
     - Project must have exactly 1-5 safety mechanisms
     """
     # Validate project exists
@@ -59,8 +59,8 @@ async def start_processing(
         Component.project_id == project_id
     ).all()
     
-    requirements = db.query(SafetyRequirement).filter(
-        SafetyRequirement.project_id == project_id
+    goals = db.query(SafetyGoal).filter(
+        SafetyGoal.project_id == project_id
     ).all()
     
     mechanisms = db.query(SafetyMechanism).filter(
@@ -74,10 +74,10 @@ async def start_processing(
             detail="Project has no components"
         )
     
-    if not (1 <= len(requirements) <= 3):
+    if not (1 <= len(goals) <= 3):
         raise HTTPException(
             status_code=400,
-            detail=f"Project must have 1-3 safety requirements, found {len(requirements)}"
+            detail=f"Project must have 1-3 safety goals, found {len(goals)}"
         )
     
     if not (1 <= len(mechanisms) <= 5):
@@ -97,7 +97,7 @@ async def start_processing(
             detail="No components have failure modes defined"
         )
     
-    estimated_calls = total_failure_modes * len(requirements)
+    estimated_calls = total_failure_modes * len(goals)
     
     # Rough estimate: 10 seconds per AI call
     estimated_duration = (estimated_calls * 10) / 60  # minutes
@@ -108,7 +108,7 @@ async def start_processing(
     logger.info(
         f"Starting processing for project {project_id}: "
         f"{len(components)} components, {total_failure_modes} failure modes, "
-        f"{len(requirements)} requirements = {estimated_calls} AI calls"
+        f"{len(goals)} goals = {estimated_calls} AI calls"
     )
     
     return ProcessingStartResponse(
@@ -116,7 +116,7 @@ async def start_processing(
         websocket_url=f"/api/v1/projects/{project_id}/ws/progress",
         total_components=len(components),
         total_failure_modes=total_failure_modes,
-        total_safety_requirements=len(requirements),
+        total_safety_goals=len(goals),
         estimated_ai_calls=estimated_calls,
         estimated_duration_minutes=estimated_duration
     )
@@ -205,8 +205,8 @@ async def processing_progress_websocket(
                 # Convert UUID fields to strings
                 if row_dict.get("component_id"):
                     row_dict["component_id"] = str(row_dict["component_id"])
-                if row_dict.get("safety_requirement_id"):
-                    row_dict["safety_requirement_id"] = str(row_dict["safety_requirement_id"])
+                if row_dict.get("safety_goal_id"):
+                    row_dict["safety_goal_id"] = str(row_dict["safety_goal_id"])
                 if row_dict.get("safety_mechanism_id"):
                     row_dict["safety_mechanism_id"] = str(row_dict["safety_mechanism_id"])
                 if row_dict.get("latent_safety_mechanism_id"):
@@ -306,7 +306,7 @@ async def commit_fmeda_rows(
         db_row = DBFMEDARow(
             project_id=project_id,
             component_id=row_data.component_id,
-            safety_requirement_id=row_data.safety_requirement_id,
+            safety_goal_id=row_data.safety_goal_id,
             component_name=row_data.component_name,
             component_type=row_data.component_type,
             component_subtype=row_data.component_subtype,
@@ -448,13 +448,4 @@ async def get_fmeda_summary(
         },
         "coverage_distribution": coverage_stats,
         "completed_at": project.completed_at.isoformat() if project.completed_at else None
-    }
-
-@router.get("/{project_id}/ws/test")
-async def test_websocket_path(project_id: UUID):
-    """Test endpoint to verify WebSocket path routing"""
-    return {
-        "message": "If you can see this, the WebSocket should work",
-        "project_id": str(project_id),
-        "websocket_path": f"/api/v1/projects/{project_id}/ws/progress"
     }
