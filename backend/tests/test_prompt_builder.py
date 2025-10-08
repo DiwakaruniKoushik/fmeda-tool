@@ -110,7 +110,7 @@ class TestFMEDAPrompt:
         goal = SafetyGoal(
             id=uuid4(),
             project_id=uuid4(),
-            name="SR1",
+            name="SG1",
             description="No unintended acceleration"
         )
         
