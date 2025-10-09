@@ -91,6 +91,9 @@ class TestCircuitContext:
         assert "Subcircuit purpose" in context
 
 
+# backend/tests/test_prompt_builder.py
+# Update the TestFMEDAPrompt class
+
 class TestFMEDAPrompt:
     """Test complete FMEDA prompt building"""
     
@@ -126,13 +129,15 @@ class TestFMEDAPrompt:
         
         circuit_context = "R1 is a resistor\nConnected to nodes: n1, n2"
         
+        # Test Tier 3 (latent) prompt - most complete
         prompt = FMEDAPromptBuilder.build_fmeda_prompt(
             component=component,
             failure_mode="Open circuit",
             failure_distribution=100.0,
             safety_goal=goal,
             safety_mechanisms=mechanisms,
-            circuit_context=circuit_context
+            circuit_context=circuit_context,
+            tier_level="latent"  # NEW: Add tier level
         )
         
         # Check for all required sections
@@ -196,7 +201,8 @@ class TestFMEDAPrompt:
             failure_distribution=50.0,
             safety_goal=goal,
             safety_mechanisms=mechanisms,
-            circuit_context="Test context"
+            circuit_context="Test context",
+            tier_level="latent"  # NEW: Add tier level
         )
         
         # All mechanism IDs should appear in the prompt

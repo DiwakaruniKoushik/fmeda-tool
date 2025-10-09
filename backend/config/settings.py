@@ -2,9 +2,9 @@
 Application configuration using Pydantic settings.
 Loads configuration from environment variables and .env file.
 """
-from typing import List, Optional
+from typing import List, Optional, Dict
 from pydantic_settings import BaseSettings
-from pydantic import Field
+from pydantic import Field, field_validator
 import os
 
 
@@ -48,12 +48,9 @@ class Settings(BaseSettings):
     
     # Ollama Settings (Default provider)
     ollama_host: str = Field(default="http://localhost:11434", env="OLLAMA_HOST")
-    # ollama_model: str = Field(default="gpt-oss:20b", env="OLLAMA_MODEL")
     ollama_model: str = Field(default="llama3.2:3b", env="OLLAMA_MODEL")
     ollama_temperature: float = Field(default=0.1, env="OLLAMA_TEMPERATURE")
-    # ollama_max_tokens: int = Field(default=2000, env="OLLAMA_MAX_TOKENS")
     ollama_max_tokens: int = Field(default=128000, env="OLLAMA_MAX_TOKENS")
-    # ollama_timeout: int = Field(default=60, env="OLLAMA_TIMEOUT")  # Seconds
     ollama_timeout: int = Field(default=300, env="OLLAMA_TIMEOUT")  # Seconds
     
     # OpenAI Settings (Alternative provider)
@@ -93,22 +90,69 @@ class Settings(BaseSettings):
     max_components_per_project: int = Field(default=500, env="MAX_COMPONENTS")
     processing_batch_size: int = Field(default=10, env="PROCESSING_BATCH_SIZE")
     
-    class Config:
-        """Pydantic configuration."""
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
+    # NEW: Product Tier Configuration
+    enable_residual_analysis: bool = Field(
+        default=False, 
+        env="ENABLE_RESIDUAL_ANALYSIS",
+        description="Enable Tier 2: Residual Analysis with safety mechanisms"
+    )
+    enable_latent_analysis: bool = Field(
+        default=False, 
+        env="ENABLE_LATENT_ANALYSIS",
+        description="Enable Tier 3: Latent Analysis with multi-point fault detection"
+    )
     
-    def __init__(self, **kwargs):
-        """Initialize settings and create directories."""
-        super().__init__(**kwargs)
-        self._create_directories()
+    # NEW: Global AI field defaults
+    default_ai_enabled_fields: Dict[str, bool] = Field(
+        default={
+            "failure_cause": True,
+            "effect_of_failure": True,
+            "safety_mechanism_analysis": True,
+            "latent_failure_cause": True,
+            "latent_safety_mechanism_analysis": True
+        },
+        env="DEFAULT_AI_ENABLED_FIELDS",
+        description="Global defaults for AI-enabled fields in new projects"
+    )
     
-    def _create_directories(self):
-        """Create necessary directories if they don't exist."""
-        os.makedirs(self.upload_dir, exist_ok=True)
-        os.makedirs(self.results_dir, exist_ok=True)
+    @field_validator('enable_latent_analysis')
+    @classmethod
+    def validate_latent_requires_residual(cls, v: bool, info) -> bool:
+        """
+        RULE 1: Tier dependency validation (hard failure).
+        Tier 3 (Latent Analysis) requires Tier 2 (Residual Analysis).
+        Cannot skip tiers.
+        """
+        values = info.data
+        if v and not values.get('enable_residual_analysis'):
+            raise ValueError(
+                "ENABLE_LATENT_ANALYSIS requires ENABLE_RESIDUAL_ANALYSIS to be enabled. "
+                "Cannot skip to Tier 3 without enabling Tier 2. "
+                "Set ENABLE_RESIDUAL_ANALYSIS=true or disable ENABLE_LATENT_ANALYSIS."
+            )
+        return v
     
+    def get_current_tier(self) -> str:
+        """
+        Determine current tier level from settings.
+        Returns: "core", "residual", or "latent"
+        """
+        if self.enable_latent_analysis:
+            return "latent"  # Tier 3
+        elif self.enable_residual_analysis:
+            return "residual"  # Tier 2
+        else:
+            return "core"  # Tier 1
+    
+    def get_tier_level(self) -> int:
+        """
+        Get numeric tier level.
+        Returns: 1, 2, or 3
+        """
+        tier_map = {"core": 1, "residual": 2, "latent": 3}
+        return tier_map[self.get_current_tier()]
+    
+    # MOVED: These methods should be at the Settings class level, not inside Config
     @property
     def is_development(self) -> bool:
         """Check if running in development mode."""
@@ -148,6 +192,22 @@ class Settings(BaseSettings):
             }
         else:
             raise ValueError(f"Unknown LLM provider: {self.llm_provider}")
+    
+    class Config:
+        """Pydantic configuration."""
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+        case_sensitive = False
+    
+    def __init__(self, **kwargs):
+        """Initialize settings and create directories."""
+        super().__init__(**kwargs)
+        self._create_directories()
+    
+    def _create_directories(self):
+        """Create necessary directories if they don't exist."""
+        os.makedirs(self.upload_dir, exist_ok=True)
+        os.makedirs(self.results_dir, exist_ok=True)
 
 
 # Global settings instance

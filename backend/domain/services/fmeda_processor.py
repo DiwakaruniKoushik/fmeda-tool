@@ -2,6 +2,9 @@
 Main FMEDA processing service.
 Orchestrates AI analysis for all components and failure modes.
 """
+# backend/domain/services/fmeda_processor.py
+# Update the FMEDAProcessor class
+
 import logging
 import time
 from typing import List, Dict, Tuple, Optional, Callable
@@ -16,6 +19,7 @@ from infrastructure.llm.client_factory import get_llm_client
 from infrastructure.llm.base_client import ProcessingError
 from .prompt_builder import FMEDAPromptBuilder
 from api.schemas import FMEDARowCreate
+from config.settings import settings  # NEW: Import settings
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +55,12 @@ class FMEDAProcessor:
         self.db = db
         self.llm_client = get_llm_client()
         self.prompt_builder = FMEDAPromptBuilder()
+        self.tier_level = settings.get_current_tier()  # NEW: Get current tier
         
-        logger.info(f"Initialized FMEDA processor with LLM client: {type(self.llm_client).__name__}")
+        logger.info(
+            f"Initialized FMEDA processor with LLM client: {type(self.llm_client).__name__}, "
+            f"Tier: {self.tier_level}"
+        )
     
     async def process_project(
         self,
@@ -64,7 +72,7 @@ class FMEDAProcessor:
         
         This is the main entry point that:
         1. Loads all project data
-        2. Validates prerequisites
+        2. Validates prerequisites based on tier
         3. Processes each component/failure mode/goal combination
         4. Collects results and errors
         
@@ -109,10 +117,21 @@ class FMEDAProcessor:
                 f"Project must have 1-3 safety goals, found {len(goals)}"
             )
         
-        if not (1 <= len(mechanisms) <= 5):
-            raise ValueError(
-                f"Project must have 1-5 safety mechanisms, found {len(mechanisms)}"
-            )
+        # NEW: Tier-specific validation
+        if self.tier_level == "core":
+            # Tier 1: Mechanisms not required (but allowed)
+            if mechanisms:
+                logger.warning(
+                    f"Project has {len(mechanisms)} safety mechanisms but Tier 1 (Core) "
+                    f"does not use them for analysis"
+                )
+        else:
+            # Tier 2+: Mechanisms required
+            if not (1 <= len(mechanisms) <= 5):
+                raise ValueError(
+                    f"Tier {settings.get_tier_level()} ({self.tier_level}) requires 1-5 safety mechanisms, "
+                    f"found {len(mechanisms)}. Please add safety mechanisms before processing."
+                )
         
         # Calculate total work
         total_failure_modes = sum(
@@ -123,7 +142,7 @@ class FMEDAProcessor:
         logger.info(
             f"Processing {len(components)} components, "
             f"{total_failure_modes} failure modes, "
-            f"{len(goals)} goals = {total_calls} AI calls"
+            f"{len(goals)} goals = {total_calls} AI calls (Tier: {self.tier_level})"
         )
         
         # Initialize results
@@ -149,35 +168,50 @@ class FMEDAProcessor:
                             project.node_dependencies or {}
                         )
                         
-                        # Build prompt
+                        # Build prompt based on current tier
                         prompt = self.prompt_builder.build_fmeda_prompt(
                             component=component,
                             failure_mode=failure_mode,
                             failure_distribution=distribution,
                             safety_goal=goal,
                             safety_mechanisms=mechanisms,
-                            circuit_context=circuit_context
+                            circuit_context=circuit_context,
+                            tier_level=self.tier_level  # NEW: Pass tier level
                         )
                         
                         # Call LLM with retry logic
                         logger.debug(
-                            f"Calling LLM for {component.name}/{failure_mode}/{goal.name}"
+                            f"Calling LLM for {component.name}/{failure_mode}/{goal.name} "
+                            f"(Tier: {self.tier_level})"
                         )
                         ai_response = await self.llm_client.generate_json(prompt)
                         
-                        # Validate response structure
-                        self._validate_ai_response(ai_response, mechanisms)
+                        # Validate response structure based on tier
+                        self._validate_ai_response(ai_response, mechanisms, self.tier_level)
                         
-                        # Select best mechanisms using short-circuit logic
-                        primary_mech_id, primary_coverage = self._select_best_mechanism(
-                            ai_response["safety_mechanism_analysis"]
-                        )
+                        # NEW: Apply tier-specific defaults for missing fields
+                        ai_response = self._apply_tier_defaults(ai_response, self.tier_level)
                         
-                        latent_mech_id, latent_coverage = self._select_best_mechanism(
-                            ai_response["latent_safety_mechanism_analysis"]
-                        )
+                        # Select best mechanisms (if tier supports it)
+                        if self.tier_level in ["residual", "latent"]:
+                            primary_mech_id, primary_coverage = self._select_best_mechanism(
+                                ai_response["safety_mechanism_analysis"]
+                            )
+                        else:
+                            # Tier 1: No mechanism selection
+                            primary_mech_id = None
+                            primary_coverage = "None"
                         
-                        # Calculate FIT values
+                        if self.tier_level == "latent":
+                            latent_mech_id, latent_coverage = self._select_best_mechanism(
+                                ai_response["latent_safety_mechanism_analysis"]
+                            )
+                        else:
+                            # Tier 1 or 2: No latent analysis
+                            latent_mech_id = None
+                            latent_coverage = "None"
+                        
+                        # Calculate FIT values based on tier
                         residual_fit, latent_fit = self._calculate_fit_values(
                             component.fit_rate,
                             distribution,
@@ -213,7 +247,7 @@ class FMEDAProcessor:
                         call_elapsed = time.time() - call_start
                         logger.info(
                             f"✓ Processed {component.name}/{failure_mode}/{goal.name} "
-                            f"in {call_elapsed:.2f}s"
+                            f"in {call_elapsed:.2f}s (Tier: {self.tier_level})"
                         )
                         
                     except ProcessingError as e:
@@ -266,65 +300,102 @@ class FMEDAProcessor:
         
         total_elapsed = time.time() - start_time
         logger.info(
-            f"Processing complete: {len(results)} rows generated, "
+            f"Processing complete (Tier: {self.tier_level}): {len(results)} rows generated, "
             f"{len(errors)} errors, took {total_elapsed:.1f}s"
         )
         
         return results, errors
     
+    def _apply_tier_defaults(self, response: Dict, tier_level: str) -> Dict:
+        """
+        Apply default values for fields not supported by current tier.
+        
+        Args:
+            response: AI response dictionary
+            tier_level: Current tier level ("core", "residual", "latent")
+            
+        Returns:
+            Response with tier-appropriate defaults applied
+        """
+        # Tier 1 (Core): Add mechanism and latent defaults
+        if tier_level == "core":
+            response.setdefault("safety_mechanism_analysis", [])
+            response.setdefault("latent_failure_cause", None)
+            response.setdefault("latent_safety_mechanism_analysis", [])
+        
+        # Tier 2 (Residual): Add latent defaults
+        elif tier_level == "residual":
+            response.setdefault("latent_failure_cause", None)
+            response.setdefault("latent_safety_mechanism_analysis", [])
+        
+        # Tier 3 (Latent): No defaults needed, all fields present
+        
+        return response
+    
     def _validate_ai_response(
         self, 
         response: Dict, 
-        mechanisms: List[SafetyMechanism]
+        mechanisms: List[SafetyMechanism],
+        tier_level: str  # NEW: Tier parameter
     ) -> None:
         """
-        Validate AI response has all required fields.
+        Validate AI response has all required fields for the current tier.
         
         Args:
             response: Parsed JSON from AI
             mechanisms: List of safety mechanisms for validation
+            tier_level: Current tier level ("core", "residual", "latent")
             
         Raises:
             ValueError: If response is missing required fields or has invalid data
         """
-        required_fields = [
-            "failure_cause",
-            "effect_of_failure",
-            "safety_mechanism_analysis",
-            "latent_safety_mechanism_analysis"
-        ]
+        # All tiers require these base fields
+        base_fields = ["failure_cause", "effect_of_failure"]
         
-        for field in required_fields:
+        for field in base_fields:
             if field not in response:
                 raise ValueError(f"AI response missing required field: {field}")
         
-        # Validate mechanism analysis arrays match the number of mechanisms
-        expected_count = len(mechanisms)
+        # Tier 2+ requires mechanism analysis
+        if tier_level in ["residual", "latent"]:
+            if "safety_mechanism_analysis" not in response:
+                raise ValueError("AI response missing required field: safety_mechanism_analysis")
+            
+            expected_count = len(mechanisms)
+            if len(response["safety_mechanism_analysis"]) != expected_count:
+                raise ValueError(
+                    f"Expected {expected_count} mechanism analyses, "
+                    f"got {len(response['safety_mechanism_analysis'])}"
+                )
+            
+            # Validate mechanism IDs exist
+            mech_ids = {str(m.id) for m in mechanisms}
+            for analysis in response["safety_mechanism_analysis"]:
+                if analysis["mechanism_id"] not in mech_ids:
+                    raise ValueError(f"Unknown mechanism ID: {analysis['mechanism_id']}")
         
-        if len(response["safety_mechanism_analysis"]) != expected_count:
-            raise ValueError(
-                f"Expected {expected_count} mechanism analyses, "
-                f"got {len(response['safety_mechanism_analysis'])}"
-            )
+        # Tier 3 requires latent analysis
+        if tier_level == "latent":
+            if "latent_failure_cause" not in response:
+                raise ValueError("AI response missing required field: latent_failure_cause")
+            
+            if "latent_safety_mechanism_analysis" not in response:
+                raise ValueError("AI response missing required field: latent_safety_mechanism_analysis")
+            
+            expected_count = len(mechanisms)
+            if len(response["latent_safety_mechanism_analysis"]) != expected_count:
+                raise ValueError(
+                    f"Expected {expected_count} latent analyses, "
+                    f"got {len(response['latent_safety_mechanism_analysis'])}"
+                )
         
-        if len(response["latent_safety_mechanism_analysis"]) != expected_count:
-            raise ValueError(
-                f"Expected {expected_count} latent analyses, "
-                f"got {len(response['latent_safety_mechanism_analysis'])}"
-            )
-
-        
-        # Validate mechanism IDs exist
-        mech_ids = {str(m.id) for m in mechanisms}
-        for analysis in response["safety_mechanism_analysis"]:
-            if analysis["mechanism_id"] not in mech_ids:
-                raise ValueError(f"Unknown mechanism ID: {analysis['mechanism_id']}")
-        
-        # Validate coverage levels
+        # Validate coverage levels (if present)
         valid_coverages = {"None", "Low", "Medium", "High"}
-        for analysis in response["safety_mechanism_analysis"] + response["latent_safety_mechanism_analysis"]:
-            if analysis["coverage"] not in valid_coverages:
-                raise ValueError(f"Invalid coverage level: {analysis['coverage']}")
+        for analysis_key in ["safety_mechanism_analysis", "latent_safety_mechanism_analysis"]:
+            if analysis_key in response:
+                for analysis in response[analysis_key]:
+                    if analysis["coverage"] not in valid_coverages:
+                        raise ValueError(f"Invalid coverage level: {analysis['coverage']}")
     
     def _select_best_mechanism(
         self,

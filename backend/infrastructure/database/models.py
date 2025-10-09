@@ -20,6 +20,24 @@ from domain.models.component import ComponentType
 
 Base = declarative_base()
 
+# Add new SystemConfig table (add this class to the file)
+class SystemConfig(Base):
+    """
+    System configuration for tier progression tracking.
+    Single-row table (id=1 always) to track highest tier enabled.
+    """
+    __tablename__ = "system_config"
+    
+    id = Column(Integer, primary_key=True, default=1)  # Always 1
+    highest_tier_enabled = Column(String(20), nullable=False, default="core")  # "core", "residual", "latent"
+    residual_enabled_at = Column(DateTime, nullable=True)  # When Tier 2 was enabled
+    latent_enabled_at = Column(DateTime, nullable=True)   # When Tier 3 was enabled
+    
+    __table_args__ = (
+        # Ensure only one row exists
+        Index('idx_system_config_singleton', 'id', unique=True),
+    )
+
 
 class Project(Base):
     """FMEDA analysis project."""
@@ -33,6 +51,13 @@ class Project(Base):
     reliability_standard = Column(String(50), default="IEC_62380")
     safety_standard = Column(String(50), default="ISO_26262")
     mission_profile_id = Column(UUID(as_uuid=True), ForeignKey("mission_profiles.id"))
+    
+    # NEW: Per-project AI field configuration (JSON)
+    ai_enabled_fields = Column(
+        JSON, 
+        default=None,  # Will be set from global defaults on creation
+        nullable=True
+    )
     
     # Subcircuit definitions (JSON)
     subcircuits = Column(JSON, default=dict)  # {name: description}

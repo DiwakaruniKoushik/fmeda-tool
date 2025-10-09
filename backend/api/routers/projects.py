@@ -25,6 +25,8 @@ from api.schemas import (
 )
 from config.settings import settings
 
+from api.schemas import ProjectAIConfigUpdate, ProjectAIConfigResponse
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -50,14 +52,15 @@ async def create_project(
                     detail=f"Mission profile {project.mission_profile_id} not found"
                 )
         
-        # Create project
+        # Create project with AI config initialized from global defaults
         db_project = Project(
             name=project.name,
             description=project.description,
             reliability_standard=project.reliability_standard or "IEC_62380",
             mission_profile_id=project.mission_profile_id,
             status="created",
-            created_by=project.created_by or "system"
+            created_by=project.created_by or "system",
+            ai_enabled_fields=settings.default_ai_enabled_fields  # NEW: Initialize from global defaults
         )
         
         db.add(db_project)
@@ -489,15 +492,22 @@ async def create_safety_mechanism(
         project_id=project_id,
         name=mechanism.name,
         description=mechanism.description,
-        # typical_coverage_hints=mechanism.typical_coverage_hints
     )
     
     db.add(db_mechanism)
     db.commit()
     db.refresh(db_mechanism)
     
+    # NEW: Add warning if creating mechanism in Tier 1
+    if settings.get_current_tier() == "core":
+        logger.warning(
+            f"Safety mechanism created in Tier 1 (Core Product) for project {project_id}. "
+            f"Mechanisms are not used in analysis at this tier level."
+        )
+        # Note: We return the mechanism normally, frontend can display warning
+        # based on tier status check
+    
     return SafetyMechanismResponse.model_validate(db_mechanism)
-
 
 @router.get("/{project_id}/safety-mechanisms", response_model=List[SafetyMechanismResponse])
 async def get_safety_mechanisms(
@@ -664,3 +674,78 @@ def _validate_component_needs_attention(component: Component) -> bool:
     
     # Return whether component needs attention
     return len(validation_errors) > 0
+
+@router.get("/{project_id}/ai-config", response_model=ProjectAIConfigResponse)
+async def get_project_ai_config(
+    project_id: UUID,
+    db: Session = Depends(get_db)
+) -> ProjectAIConfigResponse:
+    """
+    Get AI field configuration for a project.
+    
+    Returns the project's ai_enabled_fields or global defaults if not set.
+    """
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Use project-specific config or fall back to global defaults
+    ai_config = project.ai_enabled_fields or settings.default_ai_enabled_fields
+    
+    return ProjectAIConfigResponse(
+        project_id=project.id,
+        ai_enabled_fields=ai_config,
+        warnings=[]
+    )
+
+
+@router.put("/{project_id}/ai-config", response_model=ProjectAIConfigResponse)
+async def update_project_ai_config(
+    project_id: UUID,
+    config_update: ProjectAIConfigUpdate,
+    db: Session = Depends(get_db)
+) -> ProjectAIConfigResponse:
+    """
+    Update AI field configuration for a project.
+    
+    Allows optimistic configuration - fields beyond current tier can be set
+    but will only take effect when tier is enabled. Returns warnings for
+    fields that are currently not supported by the active tier.
+    """
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Update project config
+    project.ai_enabled_fields = config_update.ai_enabled_fields
+    db.commit()
+    
+    # Generate warnings for fields beyond current tier
+    warnings = []
+    current_tier = settings.get_current_tier()
+    
+    # Check for Tier 2 fields when in Tier 1
+    if current_tier == "core":
+        tier2_fields = ["safety_mechanism_analysis"]
+        for field in tier2_fields:
+            if config_update.ai_enabled_fields.get(field, False):
+                warnings.append(
+                    f"Field '{field}' requires Tier 2 (Residual Analysis). "
+                    f"This setting will take effect when tier is upgraded."
+                )
+    
+    # Check for Tier 3 fields when in Tier 1 or 2
+    if current_tier in ["core", "residual"]:
+        tier3_fields = ["latent_failure_cause", "latent_safety_mechanism_analysis"]
+        for field in tier3_fields:
+            if config_update.ai_enabled_fields.get(field, False):
+                warnings.append(
+                    f"Field '{field}' requires Tier 3 (Latent Analysis). "
+                    f"This setting will take effect when tier is upgraded."
+                )
+    
+    return ProjectAIConfigResponse(
+        project_id=project.id,
+        ai_enabled_fields=config_update.ai_enabled_fields,
+        warnings=warnings
+    )

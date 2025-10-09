@@ -13,7 +13,10 @@ import uvicorn
 
 from config.settings import settings
 from infrastructure.database.connection import db_manager
-from api.routers import health, projects, processing
+from api.routers import health, projects, processing, system
+
+from datetime import datetime
+from infrastructure.database.models import SystemConfig
 
 # Configure logging
 logging.basicConfig(
@@ -26,10 +29,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Manage application lifecycle.
-    Runs on startup and shutdown.
+    Manage application lifecycle with tier progression validation.
     """
-    # Startup
     logger.info("Starting FMEDA Automation Tool API...")
     
     # Check database connection
@@ -45,7 +46,7 @@ async def lifespan(app: FastAPI):
         
         # First, drop all tables with CASCADE to handle dependencies
         with db_manager.engine.connect() as conn:
-            # Drop all tables in the correct order to avoid dependency issues
+            # Drop all existing tables
             conn.execute(text("DROP TABLE IF EXISTS fmeda_rows CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS component_failure_modes CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS components CASCADE"))
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI):
             conn.execute(text("DROP TABLE IF EXISTS mission_profiles CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS iec_parameters CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS failure_mode_library CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS system_config CASCADE"))  # NEW
             
             # Drop any old tables from previous schema
             conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_components CASCADE"))
@@ -68,7 +70,11 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=db_manager.engine)
         logger.info("Database tables recreated successfully")
     
+    # RULE 2: One-way tier progression validation (warning + override)
+    validate_and_enforce_tier_progression()
+    
     logger.info(f"API started successfully in {settings.environment} mode")
+    logger.info(f"Current tier: Tier {settings.get_tier_level()} ({settings.get_current_tier()})")
     
     yield
     
@@ -76,6 +82,84 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down API...")
     db_manager.close()
     logger.info("API shutdown complete")
+
+def validate_and_enforce_tier_progression():
+    """
+    Validate product tiers against database state.
+    Enforces one-way progression: once a tier is enabled, cannot downgrade.
+    """
+    from infrastructure.database.models import SystemConfig
+    from config.settings import settings
+    
+    with db_manager.get_session() as db:
+        # Get or create system config
+        config = db.query(SystemConfig).filter(SystemConfig.id == 1).first()
+        if not config:
+            # First startup - initialize based on current env
+            current_tier = settings.get_current_tier()
+            config = SystemConfig(
+                id=1,
+                highest_tier_enabled=current_tier
+            )
+            
+            # Set timestamps if starting at higher tiers
+            if current_tier in ["residual", "latent"]:
+                config.residual_enabled_at = datetime.utcnow()
+            if current_tier == "latent":
+                config.latent_enabled_at = datetime.utcnow()
+            
+            db.add(config)
+            db.commit()
+            logger.info(f"Initialized system config: highest_tier={config.highest_tier_enabled}")
+            return
+        
+        # Determine current env tier level
+        env_tier = settings.get_current_tier()
+        env_level = settings.get_tier_level()
+        db_highest_tier = config.highest_tier_enabled
+        
+        # Map tier names to numbers
+        tier_hierarchy = {"core": 1, "residual": 2, "latent": 3}
+        db_level = tier_hierarchy[db_highest_tier]
+        
+        if env_level < db_level:
+            # DOWNGRADE ATTEMPT - Block with warning
+            logger.warning(
+                f"⚠️  Cannot downgrade from Tier {db_level} ('{db_highest_tier}') "
+                f"to Tier {env_level} ('{env_tier}'). "
+                f"One-way tier progression enforced. Ignoring .env changes."
+            )
+            
+            # Override settings to match database (keep tiers enabled)
+            if db_highest_tier in ["residual", "latent"]:
+                settings.enable_residual_analysis = True
+                logger.warning("  → ENABLE_RESIDUAL_ANALYSIS forced to True (Tier 2+)")
+            
+            if db_highest_tier == "latent":
+                settings.enable_latent_analysis = True
+                logger.warning("  → ENABLE_LATENT_ANALYSIS forced to True (Tier 3)")
+            
+        elif env_level > db_level:
+            # TIER UPGRADE - Update database and log timestamps
+            config.highest_tier_enabled = env_tier
+            
+            if env_tier in ["residual", "latent"] and not config.residual_enabled_at:
+                config.residual_enabled_at = datetime.utcnow()
+                logger.info(f"✅ Tier 2 (Residual Analysis) enabled at {config.residual_enabled_at}")
+            
+            if env_tier == "latent" and not config.latent_enabled_at:
+                config.latent_enabled_at = datetime.utcnow()
+                logger.info(f"✅ Tier 3 (Latent Analysis) enabled at {config.latent_enabled_at}")
+            
+            db.commit()
+            logger.info(
+                f"Tier progression: Tier {db_level} ({db_highest_tier}) → "
+                f"Tier {env_level} ({env_tier})"
+            )
+        
+        else:
+            # Same level - no change needed
+            logger.debug(f"Tier unchanged: Tier {db_level} ({db_highest_tier})")
 
 # Create FastAPI application
 app = FastAPI(
@@ -124,6 +208,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(projects.router, prefix="/api/v1")
 app.include_router(processing.router, prefix="/api/v1")
+app.include_router(system.router, prefix="/api/v1")
 # Will add more routers here as we build them:
 # app.include_router(projects.router, prefix=f"{settings.api_prefix}/projects", tags=["projects"])
 # app.include_router(components.router, prefix=f"{settings.api_prefix}/components", tags=["components"])

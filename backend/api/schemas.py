@@ -1,12 +1,11 @@
 # backend/api/schemas.py
 
-from typing import List, Dict, Any, Optional
+from typing import Union, List, Dict, Any, Optional
 from uuid import UUID
 from datetime import datetime
 from pydantic import BaseModel, Field, validator, field_validator
 from enum import Enum
 
-from typing import Union
 
 
 # ============= Enums =============
@@ -402,3 +401,27 @@ class CommitFMEDAResponse(BaseModel):
     rows_committed: int
     project_id: UUID
     metrics: Dict[str, float]
+
+# ============= Tier and AI-Enablement Processing Schemas =============
+
+# NEW: Tier Status Schemas
+class TierStatusResponse(BaseModel):
+    """System tier status information"""
+    current_tier: str  # "core", "residual", "latent"
+    tier_level: int    # 1, 2, 3
+    features: Dict[str, bool]  # residual_analysis_enabled, latent_analysis_enabled
+    tier_history: Dict[str, Optional[datetime]]  # residual_enabled_at, latent_enabled_at
+    global_ai_defaults: Dict[str, bool]  # DEFAULT_AI_ENABLED_FIELDS
+
+
+# NEW: Project AI Config Schemas
+class ProjectAIConfigUpdate(BaseModel):
+    """Update project AI field configuration"""
+    ai_enabled_fields: Dict[str, bool]
+
+
+class ProjectAIConfigResponse(BaseModel):
+    """Project AI configuration with warnings"""
+    project_id: UUID
+    ai_enabled_fields: Dict[str, bool]
+    warnings: List[str] = []
