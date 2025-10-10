@@ -37,6 +37,11 @@ export const systemAPI = {
         const response = await api.get('/system/tier-status');
         return response.data;
     },
+
+    getComponentSubtypes: async () => {
+        const response = await api.get('/system/component-subtypes');
+        return response.data;
+    },
 };
 
 // ============= Projects API =============

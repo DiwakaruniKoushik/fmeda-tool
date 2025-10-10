@@ -89,6 +89,7 @@ function NetlistUpload({ projectId, onSuccess }) {
                 components: componentsArray,
                 node_component_dependency: parseResult.node_component_dependency || {},
                 replace_existing: false,
+                netlist_filename: file.name,  // ADD THIS LINE - Send the original filename
             };
 
             await projectsAPI.saveComponents(projectId, requestBody);

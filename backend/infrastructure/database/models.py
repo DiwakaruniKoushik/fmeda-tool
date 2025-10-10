@@ -52,12 +52,11 @@ class Project(Base):
     safety_standard = Column(String(50), default="ISO_26262")
     mission_profile_id = Column(UUID(as_uuid=True), ForeignKey("mission_profiles.id"))
     
-    # NEW: Per-project AI field configuration (JSON)
-    ai_enabled_fields = Column(
-        JSON, 
-        default=None,  # Will be set from global defaults on creation
-        nullable=True
-    )
+    # NEW: Store original netlist filename
+    netlist_filename = Column(String(255), nullable=True)  # ADD THIS LINE
+    
+    # Per-project AI field configuration (JSON)
+    ai_enabled_fields = Column(JSON, default=None, nullable=True)
     
     # Subcircuit definitions (JSON)
     subcircuits = Column(JSON, default=dict)  # {name: description}

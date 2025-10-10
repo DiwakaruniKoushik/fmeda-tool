@@ -53,6 +53,9 @@ class ProjectResponse(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime]
     
+    # NEW: Include netlist filename in response
+    netlist_filename: Optional[str] = None  # ADD THIS LINE
+    
     class Config:
         from_attributes = True
 
@@ -171,6 +174,9 @@ class ComponentBulkCreate(BaseModel):
     components: Union[List[ComponentCreateData], Dict[str, ComponentCreateData]]  # Accept both formats
     node_component_dependency: Dict[str, Dict[str, int]]
     replace_existing: bool = False
+    
+    # NEW: Add netlist filename field
+    netlist_filename: Optional[str] = None  # ADD THIS LINE
     
     @validator('components')
     def convert_dict_to_list(cls, v):

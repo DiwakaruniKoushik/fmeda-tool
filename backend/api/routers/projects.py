@@ -210,122 +210,70 @@ async def parse_netlist(
 @router.post("/{project_id}/components/bulk-create", response_model=List[ComponentResponse])
 async def bulk_create_components(
     project_id: UUID,
-    components_data: ComponentBulkCreate,  # Fixed: was BulkComponentCreate
+    components_data: ComponentBulkCreate,
     db: Session = Depends(get_db)
 ) -> List[ComponentResponse]:
     """
     Create multiple components from parsed netlist data.
     This is called after parse-netlist to save components to database.
+    Sets default subtype to "standard" for components without a subtype.
     """
     # Verify project exists
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    # Define type_mapping BEFORE using it
-    type_mapping = {
-        # Basic passive components
-        "resistor": ComponentType.RESISTOR,
-        "capacitor": ComponentType.CAPACITOR,
-        "inductor": ComponentType.INDUCTOR,
-        "coupled_inductor": ComponentType.COUPLED_INDUCTOR,
-        
-        # Active components
-        "switch": ComponentType.SWITCH,
-        "voltage_source": ComponentType.VOLTAGE_SOURCE,
-        "current_source": ComponentType.CURRENT_SOURCE,
-        
-        # Linear dependent sources
-        "linear_voltage_controlled_current_source": ComponentType.LINEAR_VCCS,
-        "linear_vccs": ComponentType.LINEAR_VCCS,
-        "vccs": ComponentType.LINEAR_VCCS,
-        
-        "linear_voltage_controlled_voltage_source": ComponentType.LINEAR_VCVS,
-        "linear_vcvs": ComponentType.LINEAR_VCVS,
-        "vcvs": ComponentType.LINEAR_VCVS,
-        
-        "linear_current_controlled_current_source": ComponentType.LINEAR_CCCS,
-        "linear_cccs": ComponentType.LINEAR_CCCS,
-        "cccs": ComponentType.LINEAR_CCCS,
-        
-        "linear_current_controlled_voltage_source": ComponentType.LINEAR_CCVS,
-        "linear_ccvs": ComponentType.LINEAR_CCVS,
-        "ccvs": ComponentType.LINEAR_CCVS,
-        
-        # Non-linear dependent source
-        "non_linear_dependent_source": ComponentType.NON_LINEAR_DEPENDENT,
-        "non_linear_dependent": ComponentType.NON_LINEAR_DEPENDENT,
-        
-        # Transmission lines
-        "lossless_transmission_line": ComponentType.LOSSLESS_TRANSMISSION,
-        "lossless_transmission": ComponentType.LOSSLESS_TRANSMISSION,
-        "lossy_transmission_line": ComponentType.LOSSY_TRANSMISSION,
-        "lossy_transmission": ComponentType.LOSSY_TRANSMISSION,
-        "uniform_distributed_rc_line_lossy": ComponentType.UNIFORM_RC_LINE,
-        "uniform_rc_line": ComponentType.UNIFORM_RC_LINE,
-        
-        # Semiconductor devices
-        "junction_diode": ComponentType.JUNCTION_DIODE,
-        "diode": ComponentType.JUNCTION_DIODE,
-        
-        "bipolar_junction_transistor": ComponentType.BJT,
-        "bjt": ComponentType.BJT,
-        
-        "junction_field_effect_transistor": ComponentType.JFET,
-        "jfet": ComponentType.JFET,
-        
-        "mosfet": ComponentType.MOSFET,
-        "mos": ComponentType.MOSFET,
-        
-        "mesfet": ComponentType.MESFET,
-        
-        # Special types
-        "subcircuit": ComponentType.SUBCIRCUIT,
-        "subckt": ComponentType.SUBCIRCUIT,
-        
-        # Fallback
-        "unknown": ComponentType.UNKNOWN
-    }
+    # Store netlist filename if provided
+    if hasattr(components_data, 'netlist_filename') and components_data.netlist_filename:
+        project.netlist_filename = components_data.netlist_filename
     
-    # Delete existing components if requested
+    # Check if replacing existing components
     if components_data.replace_existing:
         db.query(Component).filter(Component.project_id == project_id).delete()
-        db.commit()
         logger.info(f"Deleted existing components for project {project_id}")
     
-    created_components = []
-    factory = ComponentFactory()
-    
     try:
-        for comp_data in components_data.components:
-            # Map SPICE type to ComponentType enum
-            spice_type = comp_data.type.lower()
+        created_components = []
+        
+        # Convert components to list if it's a dict
+        components_list = components_data.components
+        if isinstance(components_list, dict):
+            components_list = list(components_list.values())
+        
+        for comp_data in components_list:
+            # Set default subtype to "standard" if not provided
+            subtype = comp_data.subtype
+            if not subtype:
+                subtype = "standard"
+                logger.debug(f"Set default subtype 'standard' for component {comp_data.name}")
             
-            # Get the component type from mapping
-            component_enum = type_mapping.get(spice_type, ComponentType.UNKNOWN)
+            # Convert string type to ComponentType enum
+            try:
+                component_type = ComponentType[comp_data.type.upper()]
+            except KeyError:
+                logger.warning(f"Unknown component type '{comp_data.type}' for {comp_data.name}")
+                # Handle unknown types gracefully
+                component_type = ComponentType.RESISTOR  # fallback, adjust as needed
             
-            # For subcircuits, use SUBCIRCUIT type
-            if comp_data.is_subcircuit:
-                component_enum = ComponentType.SUBCIRCUIT
-            
-            # Create component record
+            # Create Component model instance
             db_component = Component(
                 project_id=project_id,
                 name=comp_data.name,
-                type=component_enum,
-                subtype=comp_data.subtype,
+                type=component_type,
+                subtype=subtype,  # Use the processed subtype with default
                 subcircuit=comp_data.name if comp_data.is_subcircuit else None,
                 subcircuit_description=comp_data.description if comp_data.is_subcircuit else None,
                 nodes=comp_data.nodes,
-                parameters={},
-                fit_rate=None,  # User must provide
-                failure_modes={},  # Empty dict, user must provide
                 needs_attention=comp_data.needs_attention,
-                validation_errors=comp_data.needs_attention_reasons
+                validation_errors=comp_data.needs_attention_reasons if comp_data.needs_attention else []
             )
             
             db.add(db_component)
             created_components.append(db_component)
+        
+        # Store node dependencies if provided
+        if components_data.node_component_dependency:
+            project.node_dependencies = components_data.node_component_dependency
         
         # Update project status
         project.status = "components_loaded"
@@ -347,7 +295,6 @@ async def bulk_create_components(
             status_code=500,
             detail=f"Error creating components: {str(e)}"
         )
-
 
 # ============= Component Management Endpoints =============
 
@@ -428,10 +375,10 @@ async def bulk_update_components(
 async def update_component(
     project_id: UUID,
     component_id: UUID,
-    update_data: ComponentUpdate,
+    component_update: ComponentUpdate,
     db: Session = Depends(get_db)
 ) -> ComponentResponse:
-    """Update a single component"""
+    """Update a component's configuration"""
     component = db.query(Component).filter(
         Component.id == component_id,
         Component.project_id == project_id
@@ -440,19 +387,18 @@ async def update_component(
     if not component:
         raise HTTPException(status_code=404, detail="Component not found")
     
-    # Update fields
-    for field, value in update_data.dict(exclude_unset=True).items():
-        if field == "failure_modes" and value:
-            # Validate failure mode distributions sum to 100
-            total = sum(value.values())
-            if abs(total - 100.0) > 0.01:  # Allow small floating point errors
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Failure mode distributions must sum to 100%, got {total}%"
-                )
+    # Update fields from request
+    update_data = component_update.model_dump(exclude_unset=True)
+    
+    # NEW: If subtype is being set to None or empty string, use "standard" instead
+    if 'subtype' in update_data and not update_data['subtype']:
+        update_data['subtype'] = 'standard'
+        logger.debug(f"Set default subtype 'standard' for component {component.name}")
+    
+    for field, value in update_data.items():
         setattr(component, field, value)
     
-    # Re-validate component and update validation_errors
+    # Validate component after update
     component.needs_attention = _validate_component_needs_attention(component)
     
     db.commit()

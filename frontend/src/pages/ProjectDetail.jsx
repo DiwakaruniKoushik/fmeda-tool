@@ -85,22 +85,25 @@ function ProjectDetail() {
         <Stack gap="lg">
             {/* Header */}
             <div>
-                <Button
-                    variant="subtle"
-                    leftSection={<IconArrowLeft size={16} />}
-                    onClick={() => navigate('/dashboard')}
-                >
-                    Back to Projects
-                </Button>
                 <Group justify='space-between'>
-                    <Title order={1} mt="sm">
-                        {project.name}
-                    </Title>
-                    {project.description && (
-                        <Text c="dimmed" size="sm" mt="xs">
-                            {project.description}
-                        </Text>
-                    )}
+                    <Group>
+                        <Button
+                            variant="subtle"
+                            onClick={() => navigate('/dashboard')}
+                        >
+                            <IconArrowLeft />
+                        </Button>
+                        <Group>
+                            <Title order={1}>
+                                {project.name}
+                            </Title>
+                            {project.description && (
+                                <Text c="dimmed" size="sm" mt="xs">
+                                    {project.description}
+                                </Text>
+                            )}
+                        </Group>
+                    </Group>
                     <Group>
                         <Badge size="lg" variant="light">
                             {components.length} Components
@@ -219,6 +222,7 @@ function ProjectDetail() {
                         <ComponentConfiguration
                             projectId={projectId}
                             components={components}
+                            netlistFilename={project?.netlist_filename}
                             onRefresh={refresh}
                         />
                     </Tabs.Panel>

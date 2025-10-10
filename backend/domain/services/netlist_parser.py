@@ -182,7 +182,9 @@ class NetlistParser:
                         default_subtype = DEFAULT_SUBTYPES[parsed_comp.component_type]
                         # Store the string value of the subtype
                         parsed_comp.subtype = default_subtype.value
-                        logger.debug(f"Applied default subtype '{parsed_comp.subtype}' to {comp_name}")
+                    else:
+                        parsed_comp.subtype = "standard"
+                    logger.debug(f"Applied default subtype '{parsed_comp.subtype}' to {comp_name}")
                 
                 components[comp_name] = parsed_comp
                 
