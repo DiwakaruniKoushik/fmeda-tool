@@ -1,154 +1,155 @@
-import {
-    Stack,
-    Title,
-    Text,
-    Card,
-    Badge,
-    Group,
-    List,
-    Alert,
-    Divider,
-    ThemeIcon,
-} from '@mantine/core';
-import { IconCheck, IconX, IconInfoCircle } from '@tabler/icons-react';
+import { Title, Text, Stack, Card, Badge, Alert, List, Group, Paper, Switch } from '@mantine/core';
+import { useMantineColorScheme } from '@mantine/core';
+import { IconInfoCircle, IconMoon, IconSun } from '@tabler/icons-react';
 import { useTierStatus } from '../hooks/useTierStatus';
-import { formatDate } from '../utils/helpers';
 import { TIERS } from '../utils/constants';
 
+/**
+ * Settings Page
+ * 
+ * Displays system settings including:
+ * - Theme toggle (Light/Dark mode)
+ * - Current tier information and features
+ * - Tier history and comparison
+ */
 function Settings() {
-    const { tierStatus, tierInfo, tierLevel } = useTierStatus();
+    const { tierInfo, tierLevel, tierStatus } = useTierStatus();
+    const { colorScheme, setColorScheme } = useMantineColorScheme();
 
-    if (!tierStatus || !tierInfo) {
-        return <Text>Loading...</Text>;
+    const isDark = colorScheme === 'dark';
+
+    const toggleTheme = () => {
+        setColorScheme(isDark ? 'light' : 'dark');
+    };
+
+    // Get current tier info from TIERS constant
+    const currentTierInfo = Object.values(TIERS).find(t => t.level === tierLevel) || TIERS.CORE;
+
+    if (!tierStatus) {
+        return (
+            <Stack gap="lg">
+                <Title order={1}>Settings</Title>
+                <Text c="dimmed">Loading...</Text>
+            </Stack>
+        );
     }
 
     return (
         <Stack gap="lg">
-            <div>
-                <Title order={1}>Settings</Title>
-                <Text c="dimmed" size="sm">
-                    System configuration and tier information
-                </Text>
-            </div>
+            <Title order={1}>Settings</Title>
 
-            {/* Current Tier Card */}
-            <Card padding="xl" withBorder>
+            {/* Appearance Settings */}
+            <Card withBorder>
+                <Stack gap="md">
+                    <div>
+                        <Text fw={500} size="lg">
+                            Appearance
+                        </Text>
+                        <Text size="sm" c="dimmed" mt={4}>
+                            Customize the look and feel of the application
+                        </Text>
+                    </div>
+
+                    <Paper p="md" withBorder>
+                        <Group justify="space-between">
+                            <Group gap="sm">
+                                {isDark ? (
+                                    <IconMoon size={20} />
+                                ) : (
+                                    <IconSun size={20} />
+                                )}
+                                <div>
+                                    <Text fw={500} size="sm">
+                                        Theme
+                                    </Text>
+                                    <Text size="xs" c="dimmed">
+                                        {isDark ? 'Dark mode enabled' : 'Light mode enabled'}
+                                    </Text>
+                                </div>
+                            </Group>
+
+                            <Switch
+                                size="md"
+                                onLabel={<IconSun size={16} />}
+                                offLabel={<IconMoon size={16} />}
+                                checked={isDark}
+                                onChange={toggleTheme}
+                            />
+                        </Group>
+                    </Paper>
+                </Stack>
+            </Card>
+
+            {/* Current Tier Status */}
+            <Card withBorder>
                 <Stack gap="md">
                     <Group justify="space-between">
                         <div>
-                            <Text size="sm" c="dimmed" mb="xs">
-                                Current Product Tier
+                            <Text fw={500} size="lg">
+                                Current Tier
                             </Text>
-                            <Group>
-                                <Title order={2}>{tierInfo.displayName}</Title>
-                                <Badge size="xl" color={tierInfo.color} variant="filled">
-                                    Tier {tierLevel}
-                                </Badge>
-                            </Group>
+                            <Text size="sm" c="dimmed" mt={4}>
+                                Your active product tier and capabilities
+                            </Text>
                         </div>
+                        <Badge size="xl" variant="filled" color={currentTierInfo.color}>
+                            Tier {tierLevel}: {currentTierInfo.displayName}
+                        </Badge>
                     </Group>
 
-                    <Text size="sm" c="dimmed">
-                        {tierInfo.description}
-                    </Text>
-
-                    <Divider />
+                    <Text size="sm">{currentTierInfo.description}</Text>
 
                     <div>
-                        <Text fw={500} mb="xs">
-                            Enabled Features:
+                        <Text size="sm" fw={500} mb="xs">
+                            ENABLED FEATURES:
                         </Text>
-                        <List
-                            spacing="xs"
-                            size="sm"
-                            icon={
-                                <ThemeIcon color="green" size={20} radius="xl">
-                                    <IconCheck size={12} />
-                                </ThemeIcon>
-                            }
-                        >
-                            {tierInfo.features.map((feature, idx) => (
+                        <List size="sm" spacing="xs">
+                            {currentTierInfo.features.map((feature, idx) => (
                                 <List.Item key={idx}>{feature}</List.Item>
                             ))}
                         </List>
                     </div>
 
-                    {tierInfo.notIncluded.length > 0 && (
-                        <div>
-                            <Text fw={500} mb="xs">
-                                Not Included:
-                            </Text>
-                            <List
-                                spacing="xs"
-                                size="sm"
-                                icon={
-                                    <ThemeIcon color="gray" size={20} radius="xl">
-                                        <IconX size={12} />
-                                    </ThemeIcon>
-                                }
-                            >
-                                {tierInfo.notIncluded.map((feature, idx) => (
-                                    <List.Item key={idx}>{feature}</List.Item>
-                                ))}
-                            </List>
-                        </div>
+                    {tierStatus.tier_history && (
+                        <Alert color="blue" variant="light">
+                            <Stack gap="xs">
+                                {tierStatus.tier_history.residual_enabled_at && (
+                                    <Text size="xs">
+                                        <strong>Tier 2 enabled:</strong>{' '}
+                                        {new Date(tierStatus.tier_history.residual_enabled_at).toLocaleDateString()}
+                                    </Text>
+                                )}
+                                {tierStatus.tier_history.latent_enabled_at && (
+                                    <Text size="xs">
+                                        <strong>Tier 3 enabled:</strong>{' '}
+                                        {new Date(tierStatus.tier_history.latent_enabled_at).toLocaleDateString()}
+                                    </Text>
+                                )}
+                            </Stack>
+                        </Alert>
                     )}
                 </Stack>
             </Card>
 
-            {/* Tier History */}
-            {tierStatus.tier_history && (
-                <Card padding="lg" withBorder>
-                    <Stack gap="md">
-                        <Text fw={500} size="lg">
-                            Tier History
-                        </Text>
-
-                        <div>
-                            <Text size="sm" c="dimmed">
-                                Residual Analysis Enabled At:
-                            </Text>
-                            <Text size="sm">
-                                {tierStatus.tier_history.residual_enabled_at
-                                    ? formatDate(tierStatus.tier_history.residual_enabled_at)
-                                    : 'Not enabled'}
-                            </Text>
-                        </div>
-
-                        <div>
-                            <Text size="sm" c="dimmed">
-                                Latent Analysis Enabled At:
-                            </Text>
-                            <Text size="sm">
-                                {tierStatus.tier_history.latent_enabled_at
-                                    ? formatDate(tierStatus.tier_history.latent_enabled_at)
-                                    : 'Not enabled'}
-                            </Text>
-                        </div>
-                    </Stack>
-                </Card>
-            )}
-
-            {/* All Tiers Information */}
-            <Card padding="lg" withBorder>
-                <Stack gap="xl">
+            {/* All Tiers Comparison */}
+            <Card withBorder>
+                <Stack gap="md">
                     <div>
-                        <Text fw={500} size="lg" mb="xs">
-                            Available Product Tiers
+                        <Text fw={500} size="lg">
+                            Available Tiers
                         </Text>
-                        <Text size="sm" c="dimmed">
-                            Learn about each tier's capabilities
+                        <Text size="sm" c="dimmed" mt={4}>
+                            Compare features across all product tiers
                         </Text>
                     </div>
 
-                    <Stack gap="lg">
+                    <Stack gap="md">
                         {Object.values(TIERS).map((tier) => (
                             <Card
-                                key={tier.name}
-                                padding="md"
+                                key={tier.level}
                                 withBorder
                                 style={{
-                                    borderColor: tier.level === tierLevel ? tier.color : undefined,
+                                    borderColor: tier.level === tierLevel ? `var(--mantine-color-${tier.color}-6)` : undefined,
                                     borderWidth: tier.level === tierLevel ? 2 : 1,
                                 }}
                             >

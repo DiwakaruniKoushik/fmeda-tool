@@ -1,59 +1,36 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import {
     Group,
     Title,
     ActionIcon,
-    Autocomplete,
-    Loader,
     Drawer,
     Stack,
     Burger,
     NavLink,
     Divider,
+    UnstyledButton,
+    Text,
+    Kbd,
 } from '@mantine/core';
+import { spotlight } from '@mantine/spotlight';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { IconSettings, IconSearch, IconHome } from '@tabler/icons-react';
-import { useProjects } from '../../hooks/useProjects';
-import TierStatusBadge from '../TierStatus/TierStatusBadge';
 
 /**
  * Navigation Component
  * 
- * Top navigation bar with branding, hamburger menu, project search, and quick links.
- * Includes drawer navigation menu and real-time project search functionality.
+ * Top navigation bar with branding, hamburger menu, and Spotlight search trigger.
+ * Press Cmd+K or click search to open project search.
  */
 function Navigation() {
     const location = useLocation();
     const navigate = useNavigate();
-    const { projects, loading: projectsLoading } = useProjects();
-    const [searchValue, setSearchValue] = useState('');
     const [drawerOpen, setDrawerOpen] = useState(false);
-
-    // Prepare autocomplete data from projects
-    const searchData = useMemo(() => {
-        if (!projects || projects.length === 0) return [];
-
-        return projects.map((project) => ({
-            value: project.name,
-            label: project.name,
-            id: project.id,
-            description: project.description || '',
-        }));
-    }, [projects]);
-
-    // Handle project selection from search
-    const handleProjectSelect = (value) => {
-        const selectedProject = searchData.find((item) => item.value === value);
-        if (selectedProject) {
-            navigate(`/projects/${selectedProject.id}`);
-            setSearchValue(''); // Clear search after navigation
-        }
-    };
 
     // Handle navigation from drawer
     const handleDrawerNavigation = (path) => {
         navigate(path);
-        setDrawerOpen(false); // Close drawer after navigation
+        setDrawerOpen(false);
     };
 
     return (
@@ -61,7 +38,6 @@ function Navigation() {
             <Group h="100%" px="md" justify="space-between">
                 {/* Left Section: Hamburger Menu + Branding */}
                 <Group gap="md">
-                    {/* Hamburger Menu */}
                     <Burger
                         opened={drawerOpen}
                         onClick={() => setDrawerOpen(!drawerOpen)}
@@ -69,7 +45,6 @@ function Navigation() {
                         aria-label="Open navigation menu"
                     />
 
-                    {/* Branding */}
                     <Group gap="xs">
                         <Title
                             order={3}
@@ -87,23 +62,39 @@ function Navigation() {
                     </Group>
                 </Group>
 
-                {/* Center Section: Search */}
-                <Autocomplete
-                    placeholder="Search projects..."
-                    data={searchData}
-                    value={searchValue}
-                    onChange={setSearchValue}
-                    onOptionSubmit={handleProjectSelect}
-                    leftSection={<IconSearch size={16} />}
-                    rightSection={projectsLoading ? <Loader size={16} /> : null}
-                    limit={5}
-                    maxDropdownHeight={300}
-                    style={{ width: '100%', maxWidth: 800 }}
-                    disabled={projectsLoading || projects.length === 0}
-                    comboboxProps={{
-                        transitionProps: { transition: 'pop', duration: 200 },
+                {/* Center Section: Spotlight Search Trigger */}
+                <UnstyledButton
+                    onClick={() => spotlight.open()}
+                    style={{
+                        width: '100%',
+                        maxWidth: 800,
+                        padding: 'var(--mantine-spacing-xs) var(--mantine-spacing-md)',
+                        borderRadius: 'var(--mantine-radius-md)',
+                        border: '1px solid var(--mantine-color-default-border)',
+                        backgroundColor: 'var(--mantine-color-default)',
+                        cursor: 'pointer',
+                        transition: 'border-color 0.2s',
                     }}
-                />
+                    onMouseEnter={(e) => {
+                        e.currentTarget.style.borderColor = 'var(--mantine-color-blue-6)';
+                    }}
+                    onMouseLeave={(e) => {
+                        e.currentTarget.style.borderColor = 'var(--mantine-color-default-border)';
+                    }}
+                >
+                    <Group justify="space-between" wrap="nowrap">
+                        <Group gap="xs">
+                            <IconSearch size={16} style={{ opacity: 0.6 }} />
+                            <Text size="sm" c="dimmed">
+                                Search projects...
+                            </Text>
+                        </Group>
+                        <Group gap={4}>
+                            <Kbd size="xs">⌘</Kbd>
+                            <Kbd size="xs">K</Kbd>
+                        </Group>
+                    </Group>
+                </UnstyledButton>
 
                 {/* Right Section: Empty spacer to keep search centered */}
                 <Group gap="md" style={{ visibility: 'hidden' }}>
@@ -120,11 +111,9 @@ function Navigation() {
                 opened={drawerOpen}
                 onClose={() => setDrawerOpen(false)}
                 title={
-                    <Group gap="xs">
-                        <Title order={4} c="blue">
-                            SLIKWORKS
-                        </Title>
-                    </Group>
+                    <Title order={4} c="blue">
+                        SLIKWORKS
+                    </Title>
                 }
                 padding="md"
                 size="sm"
@@ -133,7 +122,7 @@ function Navigation() {
                     {/* Top Navigation Items */}
                     <Stack gap="xs">
                         <NavLink
-                            label="Dashboard"
+                            label="Projects"
                             leftSection={<IconHome size={20} />}
                             active={location.pathname === '/dashboard'}
                             onClick={() => handleDrawerNavigation('/dashboard')}

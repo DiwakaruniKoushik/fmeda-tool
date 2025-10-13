@@ -4,29 +4,35 @@ import {
     Text,
     Button,
     Progress,
-    Card,
     Alert,
     Group,
     Badge,
-    List,
+    Accordion,
     Timeline,
+    ThemeIcon,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
     IconPlayerPlay,
     IconCheck,
     IconAlertCircle,
-    IconLoader,
+    IconX,
+    IconHourglass,
 } from '@tabler/icons-react';
 import { processingAPI, createWebSocket } from '../../api/client';
 import { PROCESSING_STATUS } from '../../utils/constants';
 
+/**
+ * ProcessingPanel Component
+ * 
+ * Displays FMEDA processing progress with real-time WebSocket updates.
+ * Features flat design with accordion for log viewing.
+ */
 function ProcessingPanel({ projectId, project, readyForProcessing, onComplete }) {
     const [status, setStatus] = useState(PROCESSING_STATUS.IDLE);
     const [progress, setProgress] = useState(0);
-    const [currentComponent, setCurrentComponent] = useState('');
-    const [processingInfo, setProcessingInfo] = useState(null);
-    const [progressLog, setProgressLog] = useState([]);
+    const [currentItem, setCurrentItem] = useState(null); // {component, failure_mode, goal}
+    const [logEntries, setLogEntries] = useState([]); // Array of {text, status, timestamp}
     const [websocket, setWebsocket] = useState(null);
 
     // Cleanup WebSocket on unmount
@@ -38,18 +44,70 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
         };
     }, [websocket]);
 
+    // Helper function to convert present tense to past tense
+    const toPastTense = (text) => {
+        return text
+            .replace(/^Connecting to/, 'Connected to')
+            .replace(/^Processing /, 'Processed ')
+            .replace(/^Analyzing /, 'Analyzed ')
+            .replace(/^Computing /, 'Computed ')
+            .replace(/^Generating /, 'Generated ')
+            .replace(/^Evaluating /, 'Evaluated ');
+    };
+
+    // Add new log entry and update previous entries to past tense
+    const addLogEntry = (text, entryStatus = 'processing') => {
+        setLogEntries((prev) => {
+            // Convert all previous entries to completed/past tense
+            const updatedPrev = prev.map((entry) => {
+                if (entry.status === 'processing') {
+                    return {
+                        ...entry,
+                        text: toPastTense(entry.text),
+                        status: 'completed',
+                    };
+                }
+                return entry;
+            });
+
+            // Add new entry
+            return [
+                ...updatedPrev,
+                {
+                    text,
+                    status: entryStatus,
+                    timestamp: new Date().toISOString(),
+                },
+            ];
+        });
+    };
+
+    // Get icon based on log entry status
+    const getLogIcon = (entryStatus) => {
+        switch (entryStatus) {
+            case 'completed':
+                return <ThemeIcon color="rgba(255, 255, 255, 0)"><IconCheck size={16} color="green" /></ThemeIcon>;
+            case 'error':
+                return <ThemeIcon color="rgba(255, 255, 255, 0)"><IconX size={16} color="red" /></ThemeIcon>;
+            case 'processing':
+                return <ThemeIcon color="rgba(255, 255, 255, 0)"><IconHourglass size={16} color="blue" /></ThemeIcon>;
+            default:
+                return <ThemeIcon color="rgba(255, 255, 255, 0)"><IconCheck size={16} /></ThemeIcon>;
+        }
+    };
+
     const handleStartProcessing = async () => {
         try {
             // Start processing
-            const startInfo = await processingAPI.startProcessing(projectId);
-            setProcessingInfo(startInfo);
+            await processingAPI.startProcessing(projectId);
             setStatus(PROCESSING_STATUS.PROCESSING);
             setProgress(0);
-            setProgressLog([]);
+            setLogEntries([]);
+            setCurrentItem(null);
 
             notifications.show({
                 title: 'Processing Started',
-                message: `Processing ${startInfo.total_failure_modes} failure modes...`,
+                message: 'FMEDA analysis has begun',
                 color: 'blue',
             });
 
@@ -59,7 +117,7 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
 
             ws.onopen = () => {
                 console.log('WebSocket connected');
-                setProgressLog((prev) => [...prev, 'Connected to processing server']);
+                addLogEntry('Connecting to processing server', 'processing');
             };
 
             ws.onmessage = (event) => {
@@ -68,20 +126,44 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
                     console.log('WebSocket message:', message);
 
                     if (message.type === 'progress') {
-                        setProgress(message.progress);
-                        setCurrentComponent(message.current_component || '');
-                        setProgressLog((prev) => [
-                            ...prev,
-                            `Processing ${message.current_component} (${message.progress.toFixed(1)}%)`,
-                        ]);
+                        // Update progress
+                        setProgress(message.percent);
+
+                        // Update current item being processed
+                        if (message.current_component && message.current_failure_mode && message.current_goal) {
+                            setCurrentItem({
+                                component: message.current_component,
+                                failure_mode: message.current_failure_mode,
+                                goal: message.current_goal,
+                            });
+
+                            // Add log entry for this processing step
+                            addLogEntry(
+                                `Processing ${message.current_component} - ${message.current_failure_mode}`,
+                                'processing'
+                            );
+                        }
                     } else if (message.type === 'complete') {
+                        // Processing completed successfully
                         setStatus(PROCESSING_STATUS.COMPLETED);
                         setProgress(100);
-                        setProgressLog((prev) => [...prev, 'Processing complete!']);
+                        setCurrentItem(null);
+
+                        // Mark all entries as completed
+                        setLogEntries((prev) =>
+                            prev.map((entry) => ({
+                                ...entry,
+                                text: toPastTense(entry.text),
+                                status: 'completed',
+                            }))
+                        );
+
+                        // Add final completion entry
+                        addLogEntry('Processing complete!', 'completed');
 
                         notifications.show({
                             title: 'Processing Complete',
-                            message: 'FMEDA analysis completed successfully',
+                            message: `Successfully processed ${message.total_rows} rows`,
                             color: 'green',
                         });
 
@@ -89,11 +171,15 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
                         ws.close();
                         setWebsocket(null);
 
-                        // Notify parent
+                        // Notify parent component
                         onComplete();
                     } else if (message.type === 'error') {
+                        // Processing error occurred
                         setStatus(PROCESSING_STATUS.ERROR);
-                        setProgressLog((prev) => [...prev, `Error: ${message.message}`]);
+                        setCurrentItem(null);
+
+                        // Add error log entry
+                        addLogEntry(`Error: ${message.message}`, 'error');
 
                         notifications.show({
                             title: 'Processing Error',
@@ -112,7 +198,8 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
             ws.onerror = (error) => {
                 console.error('WebSocket error:', error);
                 setStatus(PROCESSING_STATUS.ERROR);
-                setProgressLog((prev) => [...prev, 'WebSocket error occurred']);
+                setCurrentItem(null);
+                addLogEntry('WebSocket error occurred', 'error');
 
                 notifications.show({
                     title: 'Connection Error',
@@ -124,8 +211,8 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
             ws.onclose = () => {
                 console.log('WebSocket closed');
                 if (status === PROCESSING_STATUS.PROCESSING) {
-                    // Unexpected close
-                    setProgressLog((prev) => [...prev, 'Connection closed unexpectedly']);
+                    // Unexpected close during processing
+                    addLogEntry('Connection closed unexpectedly', 'error');
                 }
             };
         } catch (error) {
@@ -139,101 +226,126 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
         }
     };
 
+    // Format current item for accordion title
+    const getCurrentItemTitle = () => {
+        if (!currentItem) return 'Initializing...';
+        return `${currentItem.component} with Failure Mode: ${currentItem.failure_mode} for Safety Goal: ${currentItem.goal}`;
+    };
+
     return (
         <Stack gap="lg">
-            <Card padding="lg" withBorder>
+            {/* Header Section */}
+            <Stack gap="md">
+                <Group justify="space-between" align="center">
+                    <div>
+                        <Text fw={500} size="lg">
+                            FMEDA Processing
+                        </Text>
+                        <Text size="sm" c="dimmed">
+                            Run AI-powered failure mode and effects diagnostic analysis
+                        </Text>
+                    </div>
+                    <Badge
+                        size="lg"
+                        color={
+                            status === PROCESSING_STATUS.IDLE
+                                ? 'gray'
+                                : status === PROCESSING_STATUS.PROCESSING
+                                    ? 'blue'
+                                    : status === PROCESSING_STATUS.COMPLETED
+                                        ? 'green'
+                                        : 'red'
+                        }
+                    >
+                        {status.toUpperCase()}
+                    </Badge>
+                </Group>
+
+                {/* Not ready warning */}
+                {!readyForProcessing && (
+                    <Alert icon={<IconAlertCircle size={16} />} color="orange">
+                        <Text size="sm">
+                            Project is not ready for processing. Please complete setup first.
+                        </Text>
+                    </Alert>
+                )}
+
+                {/* Start button */}
+                {readyForProcessing && status === PROCESSING_STATUS.IDLE && (
+                    <Button
+                        size="lg"
+                        leftSection={<IconPlayerPlay size={20} />}
+                        onClick={handleStartProcessing}
+                        fullWidth
+                    >
+                        Start Processing
+                    </Button>
+                )}
+            </Stack>
+
+            {/* Progress Section - Flat Design (No Card) */}
+            {status === PROCESSING_STATUS.PROCESSING && (
                 <Stack gap="md">
                     <Group justify="space-between">
-                        <div>
-                            <Text fw={500} size="lg">
-                                FMEDA Processing
-                            </Text>
-                            <Text size="sm" c="dimmed">
-                                Run AI-powered failure mode and effects diagnostic analysis
-                            </Text>
-                        </div>
-                        <Badge
-                            size="lg"
-                            color={
-                                status === PROCESSING_STATUS.IDLE ? 'gray' :
-                                    status === PROCESSING_STATUS.PROCESSING ? 'blue' :
-                                        status === PROCESSING_STATUS.COMPLETED ? 'green' :
-                                            'red'
-                            }
-                        >
-                            {status.toUpperCase()}
-                        </Badge>
+                        <Text fw={500} size="md">
+                            Progress
+                        </Text>
+                        <Text size="sm" c="dimmed" fw={500}>
+                            {progress.toFixed(1)}%
+                        </Text>
                     </Group>
 
-                    {!readyForProcessing && (
-                        <Alert icon={<IconAlertCircle size={16} />} color="orange">
-                            <Text size="sm">
-                                Project is not ready for processing. Please complete setup first.
-                            </Text>
-                        </Alert>
-                    )}
+                    <Progress value={progress} size="xl" animated striped />
 
-                    {readyForProcessing && status === PROCESSING_STATUS.IDLE && (
-                        <Button
-                            size="lg"
-                            leftSection={<IconPlayerPlay size={20} />}
-                            onClick={handleStartProcessing}
-                        >
-                            Start Processing
-                        </Button>
+                    {/* Accordion with Current Item */}
+                    {currentItem && (
+                        <Accordion variant="contained">
+                            <Accordion.Item value="log">
+                                <Accordion.Control icon={<IconHourglass size={20} />}>
+                                    <Text size="sm" fw={500}>
+                                        {getCurrentItemTitle()}
+                                    </Text>
+                                </Accordion.Control>
+                                <Accordion.Panel>
+                                    <Stack gap="sm">
+                                        <Text size="sm" fw={500} c="dimmed">
+                                            Log
+                                        </Text>
+                                        {logEntries.length > 0 ? (
+                                            <Timeline active={logEntries.length - 1} bulletSize={24} lineWidth={2}>
+                                                {logEntries.map((entry, idx) => (
+                                                    <Timeline.Item
+                                                        key={idx}
+                                                        bullet={getLogIcon(entry.status)}
+                                                        title={
+                                                            <Text
+                                                                size="sm"
+                                                                fw={entry.status === 'processing' ? 500 : 400}
+                                                            >
+                                                                {entry.text}
+                                                            </Text>
+                                                        }
+                                                    >
+                                                        <Text size="xs" c="dimmed" mt={4}>
+                                                            Step {idx + 1}
+                                                        </Text>
+                                                    </Timeline.Item>
+                                                ))}
+                                            </Timeline>
+                                        ) : (
+                                            <Text size="sm" c="dimmed">
+                                                No log entries yet
+                                            </Text>
+                                        )}
+                                    </Stack>
+                                </Accordion.Panel>
+                            </Accordion.Item>
+                        </Accordion>
                     )}
                 </Stack>
-            </Card>
-
-            {processingInfo && (
-                <Card padding="lg" withBorder>
-                    <Stack gap="md">
-                        <Text fw={500}>Processing Information</Text>
-                        <List size="sm">
-                            <List.Item>
-                                <strong>Components:</strong> {processingInfo.total_components}
-                            </List.Item>
-                            <List.Item>
-                                <strong>Failure Modes:</strong> {processingInfo.total_failure_modes}
-                            </List.Item>
-                            <List.Item>
-                                <strong>Safety Goals:</strong> {processingInfo.total_safety_goals}
-                            </List.Item>
-                            <List.Item>
-                                <strong>Estimated AI Calls:</strong> {processingInfo.estimated_ai_calls}
-                            </List.Item>
-                            <List.Item>
-                                <strong>Estimated Duration:</strong>{' '}
-                                {processingInfo.estimated_duration_minutes.toFixed(1)} minutes
-                            </List.Item>
-                        </List>
-                    </Stack>
-                </Card>
             )}
 
-            {status === PROCESSING_STATUS.PROCESSING && (
-                <Card padding="lg" withBorder>
-                    <Stack gap="md">
-                        <Group justify="space-between">
-                            <Text fw={500}>Processing Progress</Text>
-                            <Text size="sm" c="dimmed">
-                                {progress.toFixed(1)}%
-                            </Text>
-                        </Group>
-
-                        <Progress value={progress} size="xl" animated />
-
-                        {currentComponent && (
-                            <Alert icon={<IconLoader size={16} />} color="blue">
-                                <Text size="sm">
-                                    Current: <strong>{currentComponent}</strong>
-                                </Text>
-                            </Alert>
-                        )}
-                    </Stack>
-                </Card>
-            )}
-
+            {/* Completion Message */}
             {status === PROCESSING_STATUS.COMPLETED && (
                 <Alert icon={<IconCheck size={16} />} color="green" title="Processing Complete">
                     <Text size="sm">
@@ -242,30 +354,41 @@ function ProcessingPanel({ projectId, project, readyForProcessing, onComplete })
                 </Alert>
             )}
 
+            {/* Error Message */}
             {status === PROCESSING_STATUS.ERROR && (
                 <Alert icon={<IconAlertCircle size={16} />} color="red" title="Processing Error">
                     <Text size="sm">
-                        An error occurred during processing. Please check the logs below and try again.
+                        An error occurred during processing. Please check the logs and try again.
                     </Text>
                 </Alert>
             )}
 
-            {progressLog.length > 0 && (
-                <Card padding="lg" withBorder>
-                    <Stack gap="md">
-                        <Text fw={500}>Processing Log</Text>
-                        <Timeline active={progressLog.length - 1} bulletSize={20} lineWidth={2}>
-                            {progressLog.map((log, idx) => (
-                                <Timeline.Item key={idx} title={log}>
-                                    <Text size="xs" c="dimmed">
+            {/* Log after completion/error (outside accordion, flat) */}
+            {(status === PROCESSING_STATUS.COMPLETED || status === PROCESSING_STATUS.ERROR) &&
+                logEntries.length > 0 && (
+                    <Stack gap="sm">
+                        <Text fw={500} size="md">
+                            Log
+                        </Text>
+                        <Timeline active={logEntries.length - 1} bulletSize={24} lineWidth={2}>
+                            {logEntries.map((entry, idx) => (
+                                <Timeline.Item
+                                    key={idx}
+                                    bullet={getLogIcon(entry.status)}
+                                    title={
+                                        <Text size="sm" fw={entry.status === 'error' ? 500 : 400}>
+                                            {entry.text}
+                                        </Text>
+                                    }
+                                >
+                                    <Text size="xs" c="dimmed" mt={4}>
                                         Step {idx + 1}
                                     </Text>
                                 </Timeline.Item>
                             ))}
                         </Timeline>
                     </Stack>
-                </Card>
-            )}
+                )}
         </Stack>
     );
 }

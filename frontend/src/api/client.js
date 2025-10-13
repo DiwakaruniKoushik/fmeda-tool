@@ -84,6 +84,18 @@ export const projectsAPI = {
         return response.data;
     },
 
+    // NEW: Update safety goal
+    updateSafetyGoal: async (projectId, goalId, data) => {
+        const response = await api.put(`/projects/${projectId}/safety-goals/${goalId}`, data);
+        return response.data;
+    },
+
+    // NEW: Delete safety goal
+    deleteSafetyGoal: async (projectId, goalId) => {
+        const response = await api.delete(`/projects/${projectId}/safety-goals/${goalId}`);
+        return response.data;
+    },
+
     // Safety Mechanisms
     getSafetyMechanisms: async (projectId) => {
         const response = await api.get(`/projects/${projectId}/safety-mechanisms`);
@@ -92,6 +104,18 @@ export const projectsAPI = {
 
     createSafetyMechanism: async (projectId, data) => {
         const response = await api.post(`/projects/${projectId}/safety-mechanisms`, data);
+        return response.data;
+    },
+
+    // NEW: Update safety mechanism
+    updateSafetyMechanism: async (projectId, mechanismId, data) => {
+        const response = await api.put(`/projects/${projectId}/safety-mechanisms/${mechanismId}`, data);
+        return response.data;
+    },
+
+    // NEW: Delete safety mechanism
+    deleteSafetyMechanism: async (projectId, mechanismId) => {
+        const response = await api.delete(`/projects/${projectId}/safety-mechanisms/${mechanismId}`);
         return response.data;
     },
 
@@ -174,10 +198,20 @@ export const processingAPI = {
 
 // ============= WebSocket Helper =============
 
+const getBackendHost = () => {
+    // In development, explicitly use backend port
+    if (import.meta.env.DEV) {
+        return 'localhost:8000';
+    }
+    // In production, use the same host as frontend
+    return window.location.host;
+};
+
 export const createWebSocket = (projectId) => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/api/v1/projects/${projectId}/ws/progress`;
+    const host = getBackendHost();
+    const wsUrl = `ws://${host}/api/v1/projects/${projectId}/ws/progress`;
+
+    console.log('WebSocket URL:', wsUrl); // Debug log
 
     return new WebSocket(wsUrl);
 };

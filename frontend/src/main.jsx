@@ -11,12 +11,14 @@ import { theme } from './theme';
 import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
 import '@mantine/dropzone/styles.css';
+import '@mantine/spotlight/styles.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
         <BrowserRouter>
-            <MantineProvider theme={theme} defaultColorScheme="light">
-                <Notifications position="top-right" />
+            {/* Remove defaultColorScheme - let Mantine handle it automatically */}
+            <MantineProvider theme={theme}>
+                <Notifications position="bottom-center" />
                 <ModalsProvider>
                     <App />
                 </ModalsProvider>

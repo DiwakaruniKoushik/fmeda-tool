@@ -695,3 +695,104 @@ async def update_project_ai_config(
         ai_enabled_fields=config_update.ai_enabled_fields,
         warnings=warnings
     )
+
+# ============= Safety Goals CRUD =============
+
+@router.put("/{project_id}/safety-goals/{goal_id}", response_model=SafetyGoalResponse)
+async def update_safety_goal(
+    project_id: UUID,
+    goal_id: UUID,
+    goal_update: SafetyGoalCreate,  # Reuse create schema
+    db: Session = Depends(get_db)
+) -> SafetyGoalResponse:
+    """Update a safety goal"""
+    goal = db.query(SafetyGoal).filter(
+        SafetyGoal.id == goal_id,
+        SafetyGoal.project_id == project_id
+    ).first()
+    
+    if not goal:
+        raise HTTPException(status_code=404, detail="Safety goal not found")
+    
+    # Update fields
+    goal.name = goal_update.name
+    goal.description = goal_update.description
+    
+    db.commit()
+    db.refresh(goal)
+    
+    logger.info(f"Updated safety goal {goal_id} for project {project_id}")
+    
+    return SafetyGoalResponse.model_validate(goal)
+
+
+@router.delete("/{project_id}/safety-goals/{goal_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_safety_goal(
+    project_id: UUID,
+    goal_id: UUID,
+    db: Session = Depends(get_db)
+):
+    """Delete a safety goal"""
+    goal = db.query(SafetyGoal).filter(
+        SafetyGoal.id == goal_id,
+        SafetyGoal.project_id == project_id
+    ).first()
+    
+    if not goal:
+        raise HTTPException(status_code=404, detail="Safety goal not found")
+    
+    db.delete(goal)
+    db.commit()
+    
+    logger.info(f"Deleted safety goal {goal_id} from project {project_id}")
+
+
+# ============= Safety Mechanisms CRUD =============
+
+@router.put("/{project_id}/safety-mechanisms/{mechanism_id}", response_model=SafetyMechanismResponse)
+async def update_safety_mechanism(
+    project_id: UUID,
+    mechanism_id: UUID,
+    mechanism_update: SafetyMechanismCreate,  # Reuse create schema
+    db: Session = Depends(get_db)
+) -> SafetyMechanismResponse:
+    """Update a safety mechanism"""
+    mechanism = db.query(SafetyMechanism).filter(
+        SafetyMechanism.id == mechanism_id,
+        SafetyMechanism.project_id == project_id
+    ).first()
+    
+    if not mechanism:
+        raise HTTPException(status_code=404, detail="Safety mechanism not found")
+    
+    # Update fields
+    mechanism.name = mechanism_update.name
+    mechanism.description = mechanism_update.description
+    
+    db.commit()
+    db.refresh(mechanism)
+    
+    logger.info(f"Updated safety mechanism {mechanism_id} for project {project_id}")
+    
+    return SafetyMechanismResponse.model_validate(mechanism)
+
+
+@router.delete("/{project_id}/safety-mechanisms/{mechanism_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_safety_mechanism(
+    project_id: UUID,
+    mechanism_id: UUID,
+    db: Session = Depends(get_db)
+):
+    """Delete a safety mechanism"""
+    mechanism = db.query(SafetyMechanism).filter(
+        SafetyMechanism.id == mechanism_id,
+        SafetyMechanism.project_id == project_id
+    ).first()
+    
+    if not mechanism:
+        raise HTTPException(status_code=404, detail="Safety mechanism not found")
+    
+    db.delete(mechanism)
+    db.commit()
+    
+    logger.info(f"Deleted safety mechanism {mechanism_id} from project {project_id}")

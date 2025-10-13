@@ -47,7 +47,7 @@ async def start_processing(
     Prerequisites:
     - Project must have components with FIT rates and failure modes
     - Project must have 1-3 safety goals
-    - Project must have exactly 1-5 safety mechanisms
+    - Project must have exactly 1-5 safety mechanisms (Tier 2+)
     """
     # Validate project exists
     project = db.query(Project).filter(Project.id == project_id).first()
@@ -80,12 +80,8 @@ async def start_processing(
             detail=f"Project must have 1-3 safety goals, found {len(goals)}"
         )
     
-    if not (1 <= len(mechanisms) <= 5):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Project must have 1-5 safety mechanisms, found {len(mechanisms)}"
-        )
-
+    # Note: Mechanism validation is tier-dependent and handled by processor
+    
     # Calculate estimates
     total_failure_modes = sum(
         len(c.failure_modes) for c in components if c.failure_modes
@@ -135,8 +131,9 @@ async def processing_progress_websocket(
     1. Client connects
     2. Server starts processing
     3. Server sends progress updates as processing continues
-    4. Server sends completion message with results
-    5. Connection closes
+    4. Server auto-commits results to database
+    5. Server sends completion message with results
+    6. Connection closes
     
     Disconnect handling:
     - If client disconnects >3 minutes into processing, stop processing
@@ -148,6 +145,16 @@ async def processing_progress_websocket(
     processing_start = datetime.utcnow()
     
     try:
+        # Verify project exists
+        project = db.query(Project).filter(Project.id == project_id).first()
+        if not project:
+            await websocket.send_json({
+                "type": "error",
+                "message": "Project not found"
+            })
+            await websocket.close()
+            return
+        
         # Create processor
         processor = FMEDAProcessor(db)
         
@@ -198,6 +205,69 @@ async def processing_progress_websocket(
             
             total_duration = (datetime.utcnow() - processing_start).total_seconds()
             
+            # ========================================
+            # AUTO-COMMIT RESULTS TO DATABASE
+            # ========================================
+            logger.info(f"Auto-committing {len(results)} rows for project {project_id}")
+            
+            # Delete existing rows (overwrite on reprocess)
+            deleted_count = db.query(DBFMEDARow).filter(
+                DBFMEDARow.project_id == project_id
+            ).delete()
+            
+            if deleted_count > 0:
+                logger.info(f"Deleted {deleted_count} existing FMEDA rows before auto-commit")
+            
+            # Create new database rows from processing results
+            committed_rows = []
+            for row in results:
+                db_row = DBFMEDARow(
+                    project_id=project_id,
+                    component_id=row.component_id,
+                    safety_goal_id=row.safety_goal_id,
+                    component_name=row.component_name,
+                    component_type=row.component_type,
+                    component_subtype=row.component_subtype,
+                    failure_rate_fit=row.failure_rate_fit,
+                    failure_mode=row.failure_mode,
+                    failure_mode_distribution=row.failure_mode_distribution,
+                    failure_cause=row.failure_cause,
+                    violates_safety_goal=row.violates_safety_goal,
+                    effect_of_failure=row.effect_of_failure,
+                    safety_mechanism_id=row.safety_mechanism_id,
+                    failure_mode_coverage=row.failure_mode_coverage,
+                    residual_fit=row.residual_fit,
+                    latent_fault_possible=row.latent_fault_possible,
+                    latent_failure_cause=row.latent_failure_cause,
+                    latent_safety_mechanism_id=row.latent_safety_mechanism_id,
+                    latent_coverage=row.latent_coverage,
+                    latent_fit=row.latent_fit
+                )
+                db.add(db_row)
+                committed_rows.append(db_row)
+            
+            # Update project status and metrics
+            project.status = "completed"
+            project.completed_at = datetime.utcnow()
+            
+            # Calculate project-level FIT metrics
+            project.total_fit = sum(row.failure_rate_fit for row in committed_rows)
+            project.single_point_fit = sum(row.residual_fit for row in committed_rows)
+            project.latent_fit = sum(row.latent_fit for row in committed_rows)
+            
+            # Commit transaction to database
+            db.commit()
+            
+            logger.info(
+                f"Auto-committed {len(committed_rows)} rows for project {project_id}: "
+                f"Total FIT={project.total_fit:.2f}, "
+                f"Single-Point FIT={project.single_point_fit:.2f}, "
+                f"Latent FIT={project.latent_fit:.2f}"
+            )
+            
+            # ========================================
+            # PREPARE RESULTS FOR CLIENT
+            # ========================================
             # Convert UUIDs to strings for JSON serialization
             results_json = []
             for row in results:
@@ -213,23 +283,42 @@ async def processing_progress_websocket(
                     row_dict["latent_safety_mechanism_id"] = str(row_dict["latent_safety_mechanism_id"])
                 results_json.append(row_dict)
             
-            # Send completion message
+            # Calculate SPFM and LFM metrics
+            spfm_percent = 0.0
+            lfm_percent = 0.0
+            if project.total_fit > 0:
+                spfm_percent = ((project.total_fit - project.single_point_fit) / project.total_fit) * 100
+                lfm_percent = ((project.total_fit - project.latent_fit) / project.total_fit) * 100
+            
+            # Send completion message with results and metrics
             await websocket.send_json({
                 "type": "complete",
                 "total_rows": len(results),
                 "total_errors": len(errors),
                 "errors": errors,
                 "total_duration_seconds": total_duration,
-                "results": results_json
+                "results": results_json,
+                "committed": True,  # Signal that results were auto-saved
+                "metrics": {
+                    "total_fit": float(project.total_fit),
+                    "single_point_fit": float(project.single_point_fit),
+                    "latent_fit": float(project.latent_fit),
+                    "spfm_percent": float(spfm_percent),
+                    "lfm_percent": float(lfm_percent)
+                }
             })
             
             logger.info(
                 f"Processing complete for project {project_id}: "
-                f"{len(results)} rows, {len(errors)} errors, {total_duration:.1f}s"
+                f"{len(results)} rows, {len(errors)} errors, {total_duration:.1f}s, "
+                f"auto-committed to database"
             )
             
         except Exception as e:
             logger.error(f"Processing error for project {project_id}: {e}", exc_info=True)
+            
+            # Rollback any partial database changes
+            db.rollback()
             
             # Try to send error message
             try:
@@ -268,6 +357,9 @@ async def commit_fmeda_rows(
     """
     Commit reviewed FMEDA rows to database.
     
+    NOTE: This endpoint is kept for future use (e.g., manual edits in Results tab).
+    For MVP, results are auto-committed after processing via WebSocket.
+    
     User may have edited coverage levels during review.
     This endpoint recalculates FIT values based on user's chosen coverage levels
     (prioritizing user intent over AI suggestions).
@@ -277,7 +369,7 @@ async def commit_fmeda_rows(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    logger.info(f"Committing {len(request.rows)} FMEDA rows for project {project_id}")
+    logger.info(f"Manually committing {len(request.rows)} FMEDA rows for project {project_id}")
     
     # Delete existing rows for this project
     deleted_count = db.query(DBFMEDARow).filter(
@@ -406,46 +498,34 @@ async def get_fmeda_summary(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    # Get all FMEDA rows
-    rows = db.query(DBFMEDARow).filter(
+    # Get row count
+    row_count = db.query(DBFMEDARow).filter(
         DBFMEDARow.project_id == project_id
-    ).all()
+    ).count()
     
-    if not rows:
-        return {
-            "has_results": False,
-            "total_rows": 0
-        }
+    # Get metrics from project
+    total_fit = project.total_fit or 0
+    single_point_fit = project.single_point_fit or 0
+    latent_fit = project.latent_fit or 0
     
-    # Calculate statistics
-    total_fit = sum(row.failure_rate_fit for row in rows)
-    single_point_fit = sum(row.residual_fit for row in rows)
-    latent_fit = sum(row.latent_fit for row in rows)
-    
-    spfm = ((total_fit - single_point_fit) / total_fit * 100) if total_fit > 0 else 0
-    lfm = ((total_fit - latent_fit) / total_fit * 100) if total_fit > 0 else 0
-    
-    # Count by coverage level
-    coverage_stats = {
-        "None": 0,
-        "Low": 0,
-        "Medium": 0,
-        "High": 0
-    }
-    
-    for row in rows:
-        coverage_stats[row.failure_mode_coverage] += 1
+    # Calculate percentages
+    spfm_percent = 0.0
+    lfm_percent = 0.0
+    if total_fit > 0:
+        spfm_percent = ((total_fit - single_point_fit) / total_fit) * 100
+        lfm_percent = ((total_fit - latent_fit) / total_fit) * 100
     
     return {
-        "has_results": True,
-        "total_rows": len(rows),
+        "project_id": project_id,
+        "project_name": project.name,
+        "status": project.status,
+        "total_rows": row_count,
+        "completed_at": project.completed_at.isoformat() if project.completed_at else None,
         "metrics": {
-            "total_fit": total_fit,
-            "single_point_fit": single_point_fit,
-            "latent_fit": latent_fit,
-            "spfm_percent": spfm,
-            "lfm_percent": lfm
-        },
-        "coverage_distribution": coverage_stats,
-        "completed_at": project.completed_at.isoformat() if project.completed_at else None
+            "total_fit": float(total_fit),
+            "single_point_fit": float(single_point_fit),
+            "latent_fit": float(latent_fit),
+            "spfm_percent": float(spfm_percent),
+            "lfm_percent": float(lfm_percent)
+        }
     }

@@ -1,20 +1,35 @@
 import { useState } from 'react';
-import { Stack, Text, Button, Group, Card, Alert, Badge, List } from '@mantine/core';
+import { Stack, Text, Button, Group, Alert, Badge, List, Tooltip, ActionIcon } from '@mantine/core';
 import { Dropzone } from '@mantine/dropzone';
+import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
-import { IconUpload, IconX, IconFileText, IconCheck, IconAlertCircle } from '@tabler/icons-react';
+import { IconUpload, IconX, IconFileText, IconCheck, IconAlertCircle, IconAlertTriangle, IconQuestionMark } from '@tabler/icons-react';
 import { projectsAPI } from '../../api/client';
 
-function NetlistUpload({ projectId, onSuccess }) {
+/**
+ * NetlistUpload Component
+ * 
+ * Handles netlist file upload, parsing, and component creation.
+ * Warns users if overwriting existing components and requires confirmation.
+ * Shows inline error display for parsing failures.
+ * 
+ * @param {string} projectId - Project UUID
+ * @param {boolean} hasExistingComponents - Whether project already has components
+ * @param {number} existingComponentCount - Number of existing components
+ * @param {Function} onSuccess - Callback after successful save
+ */
+function NetlistUpload({ projectId, hasExistingComponents, existingComponentCount, onSuccess }) {
     const [file, setFile] = useState(null);
     const [parsing, setParsing] = useState(false);
     const [parseResult, setParseResult] = useState(null);
+    const [parseError, setParseError] = useState(null);
     const [saving, setSaving] = useState(false);
 
     const handleDrop = (files) => {
         if (files.length > 0) {
             setFile(files[0]);
             setParseResult(null);
+            setParseError(null);
         }
     };
 
@@ -23,23 +38,23 @@ function NetlistUpload({ projectId, onSuccess }) {
 
         try {
             setParsing(true);
+            setParseError(null);
+
             const result = await projectsAPI.parseNetlist(projectId, file);
 
-            console.log('Parse result:', result); // Debug log
+            console.log('Parse result:', result);
 
-            // API returns components as an object/dictionary, not array
             if (!result.components) {
                 throw new Error('No components found in response');
             }
 
             setParseResult(result);
 
-            // Count components (keys in the object)
             const componentCount = Object.keys(result.components).length;
 
             notifications.show({
-                title: 'Success',
-                message: `Parsed ${componentCount} components successfully`,
+                title: 'Netlist Parsed',
+                message: `Found ${componentCount} components`,
                 color: 'green',
             });
 
@@ -55,9 +70,13 @@ function NetlistUpload({ projectId, onSuccess }) {
             }
         } catch (error) {
             console.error('Parse error:', error);
+
+            const errorMessage = error.response?.data?.detail || error.message || 'Failed to parse netlist';
+            setParseError(errorMessage);
+
             notifications.show({
                 title: 'Parse Error',
-                message: error.response?.data?.detail || error.message || 'Failed to parse netlist',
+                message: errorMessage,
                 color: 'red',
             });
         } finally {
@@ -65,7 +84,48 @@ function NetlistUpload({ projectId, onSuccess }) {
         }
     };
 
-    const handleSave = async () => {
+    const handleSaveClick = () => {
+        // If components already exist, show confirmation dialog
+        if (hasExistingComponents) {
+            modals.openConfirmModal({
+                title: 'Overwrite Existing Components?',
+                centered: true,
+                children: (
+                    <Stack gap="sm">
+                        <Alert icon={<IconAlertTriangle size={16} />} color="orange">
+                            <Text size="sm" fw={500}>
+                                Warning: This action cannot be undone
+                            </Text>
+                        </Alert>
+                        <Text size="sm">
+                            This project currently has <strong>{existingComponentCount} component(s)</strong>.
+                            Uploading this new netlist will permanently delete all existing components and their configurations.
+                        </Text>
+                        <Text size="sm">
+                            This includes:
+                        </Text>
+                        <List size="sm" spacing="xs">
+                            <List.Item>All component FIT rates</List.Item>
+                            <List.Item>All failure mode distributions</List.Item>
+                            <List.Item>All subcircuit descriptions</List.Item>
+                            <List.Item>Any FMEDA analysis results</List.Item>
+                        </List>
+                        <Text size="sm" fw={500}>
+                            Are you absolutely sure you want to continue?
+                        </Text>
+                    </Stack>
+                ),
+                labels: { confirm: 'Yes, Overwrite Components', cancel: 'Cancel' },
+                confirmProps: { color: 'red' },
+                onConfirm: () => handleSave(true),
+            });
+        } else {
+            // No existing components, save directly
+            handleSave(false);
+        }
+    };
+
+    const handleSave = async (replaceExisting) => {
         if (!parseResult || !parseResult.components) return;
 
         try {
@@ -88,15 +148,17 @@ function NetlistUpload({ projectId, onSuccess }) {
             const requestBody = {
                 components: componentsArray,
                 node_component_dependency: parseResult.node_component_dependency || {},
-                replace_existing: false,
-                netlist_filename: file.name,  // ADD THIS LINE - Send the original filename
+                replace_existing: replaceExisting,
+                netlist_filename: file.name,
             };
 
             await projectsAPI.saveComponents(projectId, requestBody);
 
             notifications.show({
                 title: 'Success',
-                message: 'Components saved successfully',
+                message: replaceExisting
+                    ? 'Components replaced successfully'
+                    : 'Components saved successfully',
                 color: 'green',
             });
 
@@ -128,23 +190,51 @@ function NetlistUpload({ projectId, onSuccess }) {
 
     const componentsArray = getComponentsArray();
 
+    const handleChangeFile = () => {
+        setFile(null);
+        setParseResult(null);
+        setParseError(null);
+    };
+
     return (
         <Stack gap="lg">
-            <Card padding="lg" withBorder>
+            {/* Warning if components already exist */}
+            {hasExistingComponents && (
+                <Alert icon={<IconAlertTriangle size={16} />} color="orange" title="Components Already Exist">
+                    <Text size="sm">
+                        This project has <strong>{existingComponentCount} existing component(s)</strong>.
+                        Uploading a new netlist will <strong>permanently delete</strong> all existing
+                        components and their configurations. You will be asked to confirm before overwriting.
+                    </Text>
+                </Alert>
+            )}
+
+            {/* Only show upload section if no file selected */}
+            {!file && (
                 <Stack gap="md">
-                    <div>
-                        <Text fw={500} size="lg" mb="xs">
+                    <Group gap="xs">
+                        <Text fw={500} size="lg">
                             Upload SPICE Netlist
                         </Text>
-                        <Text size="sm" c="dimmed">
-                            Upload a .net file to automatically parse components and their connections
-                        </Text>
-                    </div>
+                        <Tooltip
+                            label="In LTSpice, use the View and Edit SPICE Netlist format"
+                            multiline
+                            w={300}
+                            withArrow
+                        >
+                            <ActionIcon variant="subtle" color="gray" size="sm">
+                                <IconQuestionMark size={16} />
+                            </ActionIcon>
+                        </Tooltip>
+                    </Group>
+                    <Text size="sm" c="dimmed">
+                        Upload a .net file to automatically parse components and their connections
+                    </Text>
 
                     <Dropzone
                         onDrop={handleDrop}
                         accept={['.net']}
-                        maxSize={5 * 1024 ** 2} // 5MB
+                        maxSize={5 * 1024 ** 2}
                         multiple={false}
                     >
                         <Group justify="center" gap="xl" style={{ minHeight: 120, pointerEvents: 'none' }}>
@@ -168,108 +258,112 @@ function NetlistUpload({ projectId, onSuccess }) {
                             </div>
                         </Group>
                     </Dropzone>
-
-                    {file && !parseResult && (
-                        <Alert color="blue">
-                            <Group justify="space-between">
-                                <Group>
-                                    <IconFileText size={20} />
-                                    <Text size="sm">{file.name}</Text>
-                                </Group>
-                                <Button onClick={handleParse} loading={parsing}>
-                                    Parse Netlist
-                                </Button>
-                            </Group>
-                        </Alert>
-                    )}
                 </Stack>
-            </Card >
+            )}
 
-            {parseResult && componentsArray.length > 0 && (
-                <Card padding="lg" withBorder>
-                    <Stack gap="md">
-                        <Group justify="space-between">
-                            <div>
-                                <Group gap="xs">
-                                    <IconCheck size={20} color="green" />
-                                    <Text fw={500} size="lg">
-                                        Parse Successful
-                                    </Text>
-                                </Group>
-                                <Text size="sm" c="dimmed" mt="xs">
-                                    Review the parsed components below before saving
-                                </Text>
-                            </div>
-                            <Badge size="lg" color="green">
-                                {componentsArray.length} components
-                            </Badge>
+            {/* File selected, waiting to parse */}
+            {file && !parseResult && !parseError && (
+                <Alert color="blue">
+                    <Group justify="space-between">
+                        <Group>
+                            <IconFileText size={20} />
+                            <Text size="sm">{file.name}</Text>
                         </Group>
+                        <Group gap="xs">
+                            <Button variant="subtle" onClick={handleChangeFile}>
+                                Change File
+                            </Button>
+                            <Button onClick={handleParse} loading={parsing}>
+                                Parse Netlist
+                            </Button>
+                        </Group>
+                    </Group>
+                </Alert>
+            )}
 
-                        {parseResult.parse_warnings && parseResult.parse_warnings.length > 0 && (
-                            <Alert icon={<IconAlertCircle size={16} />} color="yellow">
-                                <Text size="sm" fw={500} mb="xs">
-                                    Parse Warnings:
-                                </Text>
-                                <List size="sm" spacing="xs">
-                                    {parseResult.parse_warnings.map((warning, idx) => (
-                                        <List.Item key={idx}>{warning}</List.Item>
-                                    ))}
-                                </List>
-                            </Alert>
-                        )}
-
-                        <Alert icon={<IconAlertCircle size={16} />} color="blue">
-                            <Text size="sm" fw={500} mb="xs">
-                                Parsed Components:
+            {/* Parsing Error Display */}
+            {parseError && (
+                <Stack gap="md">
+                    <Group>
+                        <IconAlertCircle size={24} color="red" />
+                        <div>
+                            <Text fw={500} size="lg">
+                                Parsing Unsuccessful
                             </Text>
-                            <List size="sm" spacing="xs">
-                                {componentsArray.slice(0, 10).map((comp, idx) => (
-                                    <List.Item key={idx}>
-                                        <strong>{comp.name}</strong> - {comp.type}
-                                        {comp.subtype && ` (${comp.subtype})`}
-                                    </List.Item>
-                                ))}
-                                {componentsArray.length > 10 && (
-                                    <List.Item>
-                                        <Text fs="italic">
-                                            ... and {componentsArray.length - 10} more
-                                        </Text>
-                                    </List.Item>
-                                )}
-                            </List>
-                        </Alert>
+                            <Text size="sm" c="dimmed">
+                                {file?.name}
+                            </Text>
+                        </div>
+                    </Group>
 
-                        {parseResult.statistics && (
-                            <Alert color="gray" variant="light">
-                                <Text size="sm" fw={500} mb="xs">
-                                    Statistics:
-                                </Text>
-                                <Group gap="md">
-                                    {Object.entries(parseResult.statistics).map(([key, value]) => (
-                                        <Badge key={key} variant="light">
-                                            {key}: {value}
-                                        </Badge>
-                                    ))}
-                                </Group>
-                            </Alert>
-                        )}
+                    <Alert icon={<IconAlertCircle size={16} />} color="red" variant="light">
+                        <Text size="sm">
+                            {parseError}
+                        </Text>
+                    </Alert>
 
-                        <Group justify="flex-end">
-                            <Button variant="subtle" onClick={() => {
-                                setFile(null);
-                                setParseResult(null);
-                            }}>
-                                Cancel
-                            </Button>
-                            <Button onClick={handleSave} loading={saving}>
-                                Save Components
-                            </Button>
-                        </Group>
-                    </Stack>
-                </Card>
-            )
-            }
-        </Stack >
+                    <Group justify="flex-end">
+                        <Button variant="subtle" onClick={handleChangeFile}>
+                            Try Different File
+                        </Button>
+                        <Button onClick={handleParse} loading={parsing} variant="light">
+                            Retry Parse
+                        </Button>
+                    </Group>
+                </Stack>
+            )}
+
+            {/* Parsing Success Display */}
+            {parseResult && (
+                <Stack gap="md">
+                    <Group>
+                        <IconCheck size={24} color="green" />
+                        <div>
+                            <Text fw={500} size="lg">
+                                Netlist Parsed Successfully
+                            </Text>
+                            <Text size="sm" c="dimmed">
+                                {file.name}
+                            </Text>
+                        </div>
+                    </Group>
+
+                    <Alert color="green" variant="light">
+                        <Text size="sm" fw={500} mb="xs">
+                            Found {componentsArray.length} components:
+                        </Text>
+                        <List size="sm" spacing="xs">
+                            {componentsArray.slice(0, 10).map((comp, idx) => (
+                                <List.Item key={idx}>
+                                    <strong>{comp.name}</strong> - {comp.type}
+                                    {comp.subtype && ` (${comp.subtype})`}
+                                </List.Item>
+                            ))}
+                            {componentsArray.length > 10 && (
+                                <List.Item>
+                                    <Text fs="italic">
+                                        ... and {componentsArray.length - 10} more
+                                    </Text>
+                                </List.Item>
+                            )}
+                        </List>
+                    </Alert>
+
+                    <Group justify="flex-end">
+                        <Button variant="subtle" onClick={handleChangeFile}>
+                            Change File
+                        </Button>
+                        <Button
+                            onClick={handleSaveClick}
+                            loading={saving}
+                            color={hasExistingComponents ? 'red' : 'blue'}
+                        >
+                            {hasExistingComponents ? 'Replace Existing Components' : 'Save Components'}
+                        </Button>
+                    </Group>
+                </Stack>
+            )}
+        </Stack>
     );
 }
 

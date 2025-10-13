@@ -12,18 +12,19 @@ import {
     Alert,
     Paper,
     Badge,
+    Tooltip,
+    Box,
 } from '@mantine/core';
 import {
     IconArrowLeft,
     IconAlertCircle,
     IconTarget,
     IconShield,
-    IconCircleNumber1,
-    IconCircleNumber2,
-    IconCircleNumber3,
-    IconCircleNumber4,
-    IconCircleNumber5,
-    IconLock,
+    IconUpload,
+    IconSettings,
+    IconPlayerPlay,
+    IconChartBar,
+    IconInfoCircle,
 } from '@tabler/icons-react';
 import { useProject } from '../hooks/useProjects';
 import { useTierStatus } from '../hooks/useTierStatus';
@@ -78,8 +79,129 @@ function ProjectDetail() {
     const readyForProcessing = hasComponents && hasValidComponents && hasGoals &&
         (!mechanismsRequired || hasMechanisms);
 
-    // Disable netlist tab if components already exist
-    const netlistTabDisabled = hasComponents;
+    // Tab configuration with descriptions for tooltips
+    const tabConfig = [
+        {
+            value: 'setup',
+            label: 'Setup',
+            icon: <IconTarget size={20} />,
+            description: 'Configure safety goals and mechanisms',
+        },
+        {
+            value: 'netlist',
+            label: 'Netlist',
+            icon: <IconUpload size={20} />,
+            description: 'Upload and parse schematic',
+        },
+        {
+            value: 'components',
+            label: 'Components',
+            icon: <IconSettings size={20} />,
+            description: 'Configure FIT rates and failure modes',
+        },
+        {
+            value: 'process',
+            label: 'Process',
+            icon: <IconPlayerPlay size={20} />,
+            description: 'Run FMEDA analysis',
+        },
+        {
+            value: 'results',
+            label: 'Results',
+            icon: <IconChartBar size={20} />,
+            description: 'View and export analysis',
+        },
+    ];
+
+    // Render tab content based on active tab
+    const renderTabContent = () => {
+        switch (activeTab) {
+            case 'setup':
+                return (
+                    <Stack gap="xl" pt="md">
+                        <div>
+                            <Title order={3} mb="md">
+                                <Group gap="xs">
+                                    <IconTarget size={20} />
+                                    <span>Safety Goals</span>
+                                </Group>
+                            </Title>
+                            <SafetyGoalsList
+                                projectId={projectId}
+                                goals={safetyGoals}
+                                onRefresh={refresh}
+                            />
+                        </div>
+
+                        <div>
+                            <Group justify="space-between" mb="md">
+                                <Title order={3}>
+                                    <Group gap="xs">
+                                        <IconShield size={20} />
+                                        <span>Safety Mechanisms</span>
+                                    </Group>
+                                </Title>
+                                <Text size="sm" c="dimmed">
+                                    {mechanismsRequired ? 'Required' : 'Optional (not used in Tier 1)'}
+                                </Text>
+                            </Group>
+                            <SafetyMechanismsList
+                                projectId={projectId}
+                                mechanisms={safetyMechanisms}
+                                onRefresh={refresh}
+                                tierLevel={tierLevel}
+                            />
+                        </div>
+                    </Stack>
+                );
+
+            case 'netlist':
+                return (
+                    <div style={{ paddingTop: 'var(--mantine-spacing-md)' }}>
+                        <NetlistUpload
+                            projectId={projectId}
+                            hasExistingComponents={hasComponents}
+                            existingComponentCount={components.length}
+                            onSuccess={refresh}
+                        />
+                    </div>
+                );
+
+            case 'components':
+                return (
+                    <div style={{ paddingTop: 'var(--mantine-spacing-md)' }}>
+                        <ComponentConfiguration
+                            projectId={projectId}
+                            components={components}
+                            netlistFilename={project?.netlist_filename}
+                            onRefresh={refresh}
+                        />
+                    </div>
+                );
+
+            case 'process':
+                return (
+                    <div style={{ paddingTop: 'var(--mantine-spacing-md)' }}>
+                        <ProcessingPanel
+                            projectId={projectId}
+                            project={project}
+                            readyForProcessing={readyForProcessing}
+                            onComplete={() => setActiveTab('results')}
+                        />
+                    </div>
+                );
+
+            case 'results':
+                return (
+                    <div style={{ paddingTop: 'var(--mantine-spacing-md)' }}>
+                        <FMEDAResultsTable projectId={projectId} mechanisms={safetyMechanisms} />
+                    </div>
+                );
+
+            default:
+                return null;
+        }
+    };
 
     return (
         <Stack gap="lg">
@@ -93,7 +215,7 @@ function ProjectDetail() {
                         >
                             <IconArrowLeft />
                         </Button>
-                        <Group>
+                        <div>
                             <Title order={1}>
                                 {project.name}
                             </Title>
@@ -102,7 +224,7 @@ function ProjectDetail() {
                                     {project.description}
                                 </Text>
                             )}
-                        </Group>
+                        </div>
                     </Group>
                     <Group>
                         <Badge size="lg" variant="light">
@@ -144,100 +266,54 @@ function ProjectDetail() {
                 </Alert>
             )}
 
-            {/* Main content tabs */}
+            {/* Main Tabs Interface */}
             <Paper shadow="sm" p="md" withBorder>
                 <Tabs value={activeTab} onChange={setActiveTab}>
                     <Tabs.List grow>
-                        <Tabs.Tab value="setup" leftSection={<IconCircleNumber1 size={24} />}>
-                            Setup
-                        </Tabs.Tab>
-                        <Tabs.Tab
-                            value="netlist"
-                            leftSection={<IconCircleNumber2 size={24} />}
-                        >
-                            Netlist
-                        </Tabs.Tab>
-                        <Tabs.Tab value="components" leftSection={<IconCircleNumber3 size={24} />}>
-                            Components
-                        </Tabs.Tab>
-                        <Tabs.Tab value="process" leftSection={<IconCircleNumber4 size={24} />}>
-                            Process
-                        </Tabs.Tab>
-                        <Tabs.Tab value="results" leftSection={<IconCircleNumber5 size={24} />}>
-                            Results
-                        </Tabs.Tab>
+                        {tabConfig.map((tab) => (
+                            <Tabs.Tab
+                                key={tab.value}
+                                value={tab.value}
+                                leftSection={tab.icon}
+                            >
+                                <Group gap="xs">
+                                    <span>{tab.label}</span>
+                                    <Tooltip
+                                        label={tab.description}
+                                        position="top"
+                                        withArrow
+                                    >
+                                        <Box
+                                            component="span"
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                cursor: 'help',
+                                            }}
+                                        >
+                                            <IconInfoCircle size={14} opacity={0.6} />
+                                        </Box>
+                                    </Tooltip>
+                                </Group>
+                            </Tabs.Tab>
+                        ))}
                     </Tabs.List>
 
+                    {/* Tab Panels */}
                     <Tabs.Panel value="setup" pt="md">
-                        <Stack gap="xl">
-                            <div>
-                                <Title order={3} mb="md">
-                                    <Group gap="xs">
-                                        <IconTarget size={20} />
-                                        <span>Safety Goals</span>
-                                    </Group>
-                                </Title>
-                                <SafetyGoalsList
-                                    projectId={projectId}
-                                    goals={safetyGoals}
-                                    onRefresh={refresh}
-                                />
-                            </div>
-
-                            <div>
-                                <Group justify="space-between" mb="md">
-                                    <Title order={3}>
-                                        <Group gap="xs">
-                                            <IconShield size={20} />
-                                            <span>Safety Mechanisms</span>
-                                        </Group>
-                                    </Title>
-                                    <Text size="sm" c="dimmed">
-                                        {mechanismsRequired ? 'Required' : 'Optional (not used in Tier 1)'}
-                                    </Text>
-                                </Group>
-                                <SafetyMechanismsList
-                                    projectId={projectId}
-                                    mechanisms={safetyMechanisms}
-                                    onRefresh={refresh}
-                                    tierLevel={tierLevel}
-                                />
-                            </div>
-                        </Stack>
+                        {renderTabContent()}
                     </Tabs.Panel>
-
                     <Tabs.Panel value="netlist" pt="md">
-                        {hasComponents ? (
-                            <Alert icon={<IconLock size={16} />} color="gray" title="Netlist Locked">
-                                <Text size="sm">
-                                    Components have already been imported from a netlist. If you need to upload a different netlist, please create a new project.
-                                </Text>
-                            </Alert>
-                        ) : (
-                            <NetlistUpload projectId={projectId} onSuccess={refresh} />
-                        )}
+                        {renderTabContent()}
                     </Tabs.Panel>
-
                     <Tabs.Panel value="components" pt="md">
-                        <ComponentConfiguration
-                            projectId={projectId}
-                            components={components}
-                            netlistFilename={project?.netlist_filename}
-                            onRefresh={refresh}
-                        />
+                        {renderTabContent()}
                     </Tabs.Panel>
-
                     <Tabs.Panel value="process" pt="md">
-                        <ProcessingPanel
-                            projectId={projectId}
-                            project={project}
-                            readyForProcessing={readyForProcessing}
-                            onComplete={() => setActiveTab('results')}
-                        />
+                        {renderTabContent()}
                     </Tabs.Panel>
-
                     <Tabs.Panel value="results" pt="md">
-                        <FMEDAResultsTable projectId={projectId} mechanisms={safetyMechanisms} />
+                        {renderTabContent()}
                     </Tabs.Panel>
                 </Tabs>
             </Paper>

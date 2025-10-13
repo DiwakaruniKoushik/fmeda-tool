@@ -1,6 +1,5 @@
 // Mantine theme configuration
 export const theme = {
-    colorScheme: 'light',
     primaryColor: 'blue',
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     headings: {
