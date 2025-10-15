@@ -47,9 +47,20 @@ export const systemAPI = {
 // ============= Projects API =============
 
 export const projectsAPI = {
-    // Project CRUD
-    getAll: async () => {
-        const response = await api.get('/projects');
+    /**
+     * Get all projects with optional filtering
+     * @param {Object} params - Query parameters
+     * @param {Array<string>} params.reliability_standards - Optional array of reliability standards to filter by
+     * @returns {Promise<Array>} List of projects
+     */
+    getAll: async (params = {}) => {
+        // Convert reliability_standards array to comma-separated string if provided
+        const queryParams = {};
+        if (params.reliability_standards && params.reliability_standards.length > 0) {
+            queryParams.reliability_standard = params.reliability_standards.join(',');
+        }
+
+        const response = await api.get('/projects', { params: queryParams });
         return response.data;
     },
 
@@ -194,6 +205,19 @@ export const processingAPI = {
         });
         return response;
     },
+};
+
+// ============= Reliability Standards API =============
+
+export const reliabilityStandardsAPI = {
+    /**
+     * Get list of available reliability standards
+     * @returns {Promise<Array>} List of reliability standards
+     */
+    list: async () => {
+        const response = await api.get('/reliability-standards');
+        return response.data;
+    }
 };
 
 // ============= WebSocket Helper =============

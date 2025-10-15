@@ -81,10 +81,33 @@ async def create_project(
 async def list_projects(
     skip: int = 0,
     limit: int = 100,
+    reliability_standard: Optional[str] = None,  # NEW: Add filter parameter
     db: Session = Depends(get_db)
 ) -> List[ProjectResponse]:
-    """List all FMEDA projects"""
-    projects = db.query(Project).offset(skip).limit(limit).all()
+    """
+    List all FMEDA projects with optional filtering.
+    
+    Args:
+        skip: Number of records to skip (pagination)
+        limit: Maximum number of records to return
+        reliability_standard: Optional filter by reliability standard.
+                            Can be a comma-separated list (e.g., "IEC_62380,MIL_HDBK_217F")
+                            If None or empty, returns all projects.
+        db: Database session
+    
+    Returns:
+        List of projects matching the filter criteria
+    """
+    query = db.query(Project)
+    
+    # Apply reliability standard filter if provided
+    if reliability_standard:
+        # Support multiple standards separated by comma
+        standards = [s.strip() for s in reliability_standard.split(",")]
+        if standards:
+            query = query.filter(Project.reliability_standard.in_(standards))
+    
+    projects = query.offset(skip).limit(limit).all()
     return [ProjectResponse.model_validate(p) for p in projects]
 
 
@@ -263,6 +286,9 @@ async def bulk_create_components(
                 subtype=subtype,  # Use the processed subtype with default
                 subcircuit=comp_data.name if comp_data.is_subcircuit else None,
                 subcircuit_description=comp_data.description if comp_data.is_subcircuit else None,
+                value=comp_data.value,  # ✅ ADD THIS
+                unit=comp_data.unit,  # ✅ ADD THIS
+                model=comp_data.model,
                 nodes=comp_data.nodes,
                 needs_attention=comp_data.needs_attention,
                 validation_errors=comp_data.needs_attention_reasons if comp_data.needs_attention else []

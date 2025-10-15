@@ -13,10 +13,11 @@ import uvicorn
 
 from config.settings import settings
 from infrastructure.database.connection import db_manager
-from api.routers import health, projects, processing, system
+from api.routers import health, projects, processing, system, reliability_standards, mil_hdbk
 
 from datetime import datetime
 from infrastructure.database.models import SystemConfig
+from infrastructure.database.seeds import mil_hdbk_environmental_factors
 
 # Configure logging
 logging.basicConfig(
@@ -46,6 +47,8 @@ async def lifespan(app: FastAPI):
         
         # First, drop all tables with CASCADE to handle dependencies
         with db_manager.engine.connect() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS mil_hdbk_project_config CASCADE"))
+            conn.execute(text("DROP TABLE IF EXISTS mil_hdbk_environmental_factors CASCADE"))
             # Drop all existing tables
             conn.execute(text("DROP TABLE IF EXISTS fmeda_rows CASCADE"))
             conn.execute(text("DROP TABLE IF EXISTS component_failure_modes CASCADE"))
@@ -69,6 +72,15 @@ async def lifespan(app: FastAPI):
         # Now create new tables
         Base.metadata.create_all(bind=db_manager.engine)
         logger.info("Database tables recreated successfully")
+
+        # NEW: Seed MIL-HDBK-217F environmental factors after table creation
+        session = db_manager.SessionLocal()
+        try:
+            mil_hdbk_environmental_factors.seed_mil_hdbk_environmental_factors(session)
+        except Exception as e:
+            logger.error(f"Error seeding MIL-HDBK-217F data: {e}")
+        finally:
+            session.close()
     
     # RULE 2: One-way tier progression validation (warning + override)
     validate_and_enforce_tier_progression()
@@ -207,8 +219,14 @@ async def global_exception_handler(request: Request, exc: Exception):
 # app.include_router(health.router, tags=["health"])
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(projects.router, prefix="/api/v1")
+app.include_router(reliability_standards.router, prefix="/api/v1")
 app.include_router(processing.router, prefix="/api/v1")
 app.include_router(system.router, prefix="/api/v1")
+# Register the MIL-HDBK router (add after other router registrations)
+app.include_router(
+    mil_hdbk.router, 
+    prefix="/api/v1/reliability-standards"  # Results in /api/v1/reliability-standards/mil-hdbk-217f
+)
 # Will add more routers here as we build them:
 # app.include_router(projects.router, prefix=f"{settings.api_prefix}/projects", tags=["projects"])
 # app.include_router(components.router, prefix=f"{settings.api_prefix}/components", tags=["components"])

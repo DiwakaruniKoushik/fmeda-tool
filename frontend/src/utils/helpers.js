@@ -181,3 +181,35 @@ export const getTierRequirementsMessage = (tierLevel, mechanismCount) => {
 
     return null;
 };
+
+/**
+ * Format reliability standard enum value to human-readable label
+ * @param {string} value - Enum value (e.g., "IEC_62380" or "MIL_HDBK_217F")
+ * @returns {string} Human-readable label (e.g., "IEC 62380" or "MIL-HDBK-217F")
+ */
+export function formatReliabilityStandard(value) {
+    if (!value) return 'Unknown';
+
+    const mapping = {
+        'IEC_62380': 'IEC 62380',
+        'MIL_HDBK_217F': 'MIL-HDBK-217F',
+        'TELCORDIA': 'Telcordia'
+    };
+
+    return mapping[value] || value;
+}
+
+/**
+ * Get color for reliability standard badge
+ * @param {string} value - Enum value
+ * @returns {string} Mantine color name
+ */
+export function getReliabilityStandardColor(value) {
+    const colorMapping = {
+        'IEC_62380': 'blue',
+        'MIL_HDBK_217F': 'green',
+        'TELCORDIA': 'purple'
+    };
+
+    return colorMapping[value] || 'gray';
+}

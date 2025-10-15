@@ -1,59 +1,49 @@
+// frontend/src/components/Netlist/ComponentConfiguration.jsx
+// Key changes marked with // FIXED or // NEW
+
 import { useState, useMemo } from 'react';
 import {
     Stack,
     Text,
-    Title,
-    Table,
-    Badge,
     Button,
-    Modal,
-    TextInput,
-    NumberInput,
     Group,
     Card,
+    Table,
+    Badge,
+    Modal,
+    TextInput,
+    Textarea,
+    NumberInput,
+    ActionIcon,
     Alert,
     ScrollArea,
-    Grid,
-    Paper,
-    Checkbox,
-    UnstyledButton,
-    Center,
-    ActionIcon,
-    Textarea,
     Select,
+    MultiSelect,
+    Tooltip,
+    Divider,
 } from '@mantine/core';
+import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
 import {
     IconEdit,
-    IconAlertCircle,
     IconCheck,
-    IconSearch,
-    IconFilter,
-    IconChevronUp,
-    IconChevronDown,
-    IconSelector,
+    IconAlertCircle,
     IconPlus,
     IconTrash,
+    IconSearch,
+    IconFilter,
+    IconSortAscending,
+    IconSortDescending,
+    IconX,
 } from '@tabler/icons-react';
 import { projectsAPI } from '../../api/client';
 import { useComponentSubtypes } from '../../hooks/useComponentSubtypes';
 
-/**
- * ComponentConfiguration Component
- * 
- * Comprehensive component configuration with filtering, sorting, and validation.
- * 
- * Features:
- * - Search by component name
- * - Filter by component type (multi-select)
- * - Sort by FIT Rate or Failure Modes count
- * - Edit FIT rates, failure modes, and subcircuit descriptions
- * - Dynamic failure mode management
- * - Inline validation before API submission
- */
-function ComponentConfiguration({ projectId, components, netlistFilename, onRefresh }) {
-    // Fetch available subtypes
+function ComponentConfiguration({ projectId, project, components, netlistFilename, onRefresh }) {
     const { getSubtypesForType, loading: subtypesLoading } = useComponentSubtypes();
+
+    // Check if using MIL-HDBK-217F (no failure modes needed)
+    const isMilHdbk = project?.reliability_standard === 'MIL_HDBK_217F';
 
     // Modal state
     const [editingComponent, setEditingComponent] = useState(null);
@@ -61,10 +51,13 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
     const [saving, setSaving] = useState(false);
 
     // Form state
+    const [componentValue, setComponentValue] = useState(null);
+    const [componentUnit, setComponentUnit] = useState('');
+    const [componentModel, setComponentModel] = useState(''); // NEW: State for model
     const [fitRate, setFitRate] = useState(0);
     const [subtype, setSubtype] = useState('');
     const [subcircuitDesc, setSubcircuitDesc] = useState('');
-    const [failureModes, setFailureModes] = useState([]); // Array of {id, name, value}
+    const [failureModes, setFailureModes] = useState([]);
 
     // Validation state
     const [attemptedSave, setAttemptedSave] = useState(false);
@@ -72,7 +65,7 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
     // Filter and sort state
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedTypes, setSelectedTypes] = useState([]);
-    const [sortBy, setSortBy] = useState(null); // 'fit_rate', 'failure_modes', or 'status'
+    const [sortBy, setSortBy] = useState(null);
     const [sortDirection, setSortDirection] = useState('asc');
 
     // Get unique component types
@@ -96,11 +89,13 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
                 if (sortBy === 'fit_rate') {
                     aValue = a.fit_rate || 0;
                     bValue = b.fit_rate || 0;
+                } else if (sortBy === 'value') {
+                    aValue = a.value || 0;
+                    bValue = b.value || 0;
                 } else if (sortBy === 'failure_modes') {
                     aValue = a.failure_modes ? Object.keys(a.failure_modes).length : 0;
                     bValue = b.failure_modes ? Object.keys(b.failure_modes).length : 0;
                 } else if (sortBy === 'status') {
-                    // Status: Ready = 1, Needs Attention = 0
                     const isReadyA = a.fit_rate > 0 &&
                         a.failure_modes &&
                         Object.keys(a.failure_modes).length > 0 &&
@@ -123,7 +118,8 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
     // Component status
     const needsAttention = filteredComponents.filter(c => {
         if (!c.fit_rate || c.fit_rate <= 0) return true;
-        if (!c.failure_modes || Object.keys(c.failure_modes).length === 0) return true;
+        // Only check failure modes for non-MIL-HDBK standards
+        if (!isMilHdbk && (!c.failure_modes || Object.keys(c.failure_modes).length === 0)) return true;
         if (c.subcircuit && !c.subcircuit_description) return true;
         return false;
     });
@@ -144,10 +140,20 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
         }
     };
 
-    // Filtering
-    const handleTypeToggle = (type) => {
-        setSelectedTypes(prev =>
-            prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type]
+    const SortableHeader = ({ column, children }) => {
+        const isSorted = sortBy === column;
+        return (
+            <Table.Th
+                onClick={() => handleSort(column)}
+                style={{ cursor: 'pointer', userSelect: 'none' }}
+            >
+                <Group gap="xs">
+                    <span>{children}</span>
+                    {isSorted && (
+                        sortDirection === 'asc' ? <IconSortAscending size={14} /> : <IconSortDescending size={14} />
+                    )}
+                </Group>
+            </Table.Th>
         );
     };
 
@@ -158,14 +164,16 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
         setSortDirection('asc');
     };
 
-    // Open edit modal
+    // FIXED: Open edit modal with model support
     const handleEdit = (component) => {
         setEditingComponent(component);
+        setComponentValue(component.value || null);
+        setComponentUnit(component.unit || '');
+        setComponentModel(component.model || ''); // NEW: Load model
         setFitRate(component.fit_rate || 0);
         setSubtype(component.subtype || 'standard');
         setSubcircuitDesc(component.subcircuit_description || '');
 
-        // Convert failure modes object to array
         const modesArray = Object.entries(component.failure_modes || {}).map(([name, value]) => ({
             id: `mode_${Date.now()}_${Math.random()}`,
             name: name,
@@ -203,41 +211,37 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
         setFailureModes(failureModes.filter(mode => mode.id !== id));
     };
 
-    // Calculate total distribution
     const totalDistribution = failureModes.reduce((sum, mode) => sum + (mode.value || 0), 0);
 
     // Validation functions
     const validateForm = () => {
         const errors = [];
 
-        // FIT Rate validation
         if (!fitRate || fitRate <= 0) {
             errors.push('FIT Rate must be greater than 0');
         }
 
-        // Failure modes validation
-        if (failureModes.length === 0) {
-            errors.push('At least one failure mode is required');
-        } else {
-            // Check all failure modes have names
-            const unnamedModes = failureModes.filter(m => !m.name || !m.name.trim());
-            if (unnamedModes.length > 0) {
-                errors.push('All failure modes must have a name');
-            }
+        // Only validate failure modes for non-MIL-HDBK standards
+        if (!isMilHdbk) {
+            if (failureModes.length === 0) {
+                errors.push('At least one failure mode is required');
+            } else {
+                const unnamedModes = failureModes.filter(m => !m.name || !m.name.trim());
+                if (unnamedModes.length > 0) {
+                    errors.push('All failure modes must have a name');
+                }
 
-            // Check all failure modes have values
-            const invalidValues = failureModes.filter(m => m.value === null || m.value === undefined || m.value === '');
-            if (invalidValues.length > 0) {
-                errors.push('All failure modes must have a distribution value');
-            }
+                const invalidValues = failureModes.filter(m => m.value === null || m.value === undefined || m.value === '');
+                if (invalidValues.length > 0) {
+                    errors.push('All failure modes must have a distribution value');
+                }
 
-            // Check distribution sums to 100%
-            if (Math.abs(totalDistribution - 100) > 0.01) {
-                errors.push(`Failure modes must sum to 100% (current: ${totalDistribution.toFixed(1)}%)`);
+                if (Math.abs(totalDistribution - 100) > 0.01) {
+                    errors.push(`Failure modes must sum to 100% (current: ${totalDistribution.toFixed(1)}%)`);
+                }
             }
         }
 
-        // Subcircuit description validation
         if (editingComponent?.subcircuit && (!subcircuitDesc || !subcircuitDesc.trim())) {
             errors.push('Subcircuit description is required');
         }
@@ -245,73 +249,57 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
         return errors;
     };
 
-    // Save handler
+    // FIXED: Save handler with model support
     const handleSave = async () => {
         setAttemptedSave(true);
 
-        // Validate form
         const errors = validateForm();
         if (errors.length > 0) {
-            console.log('Validation errors:', errors);
-            // Errors will show inline on fields
+            notifications.show({
+                title: 'Validation Error',
+                message: errors[0],
+                color: 'red',
+            });
             return;
         }
 
         try {
             setSaving(true);
 
-            // Convert failure modes array to object
-            const failureModesObject = {};
+            const failureModesObj = {};
             failureModes.forEach(mode => {
-                if (mode.name && mode.name.trim()) {
-                    failureModesObject[mode.name] = parseFloat(mode.value);
-                }
+                failureModesObj[mode.name] = mode.value;
             });
 
-            // Build request body
-            const requestBody = {
-                subtype: subtype,
-                subcircuit_description: subcircuitDesc || null,
-                fit_rate: parseFloat(fitRate),
-                delta_tj: 0,
-                failure_modes: failureModesObject,
+            // FIXED: Include model in update payload
+            const updateData = {
+                subtype,
+                fit_rate: fitRate,
+                failure_modes: failureModesObj,
+                value: componentValue,
+                unit: componentUnit,
+                model: componentModel, // NEW: Include model
             };
 
-            console.log('Sending request:', requestBody);
+            if (editingComponent.subcircuit) {
+                updateData.subcircuit_description = subcircuitDesc;
+            }
 
-            await projectsAPI.updateComponent(projectId, editingComponent.id, requestBody);
+            await projectsAPI.updateComponent(projectId, editingComponent.id, updateData);
 
             notifications.show({
                 title: 'Success',
-                message: 'Component updated successfully',
+                message: `${editingComponent.name} updated successfully`,
                 color: 'green',
             });
 
             setModalOpen(false);
-            setEditingComponent(null);
-            setAttemptedSave(false);
             onRefresh();
         } catch (error) {
-            console.error('Save error:', error);
-            console.error('Error response:', error.response?.data);
-
-            let errorMessage = 'Failed to update component';
-            try {
-                if (error.response?.data?.detail) {
-                    const detail = error.response.data.detail;
-                    if (Array.isArray(detail)) {
-                        errorMessage = detail.map(err => `${err.msg}`).join('; ');
-                    } else if (typeof detail === 'string') {
-                        errorMessage = detail;
-                    }
-                }
-            } catch (e) {
-                console.error('Error parsing error:', e);
-            }
-
+            console.error('Error updating component:', error);
             notifications.show({
-                title: 'Save Failed',
-                message: errorMessage,
+                title: 'Error',
+                message: error.response?.data?.detail || 'Failed to update component',
                 color: 'red',
             });
         } finally {
@@ -319,409 +307,351 @@ function ComponentConfiguration({ projectId, components, netlistFilename, onRefr
         }
     };
 
-    const handleCancel = () => {
-        setModalOpen(false);
-        setEditingComponent(null);
-        setAttemptedSave(false);
-    };
-
-    // Validation error helpers
-    const getFitRateError = () => {
-        if (!attemptedSave) return null;
-        if (!fitRate || fitRate <= 0) return 'Please fill out this field';
-        return null;
-    };
-
-    const getSubcircuitDescError = () => {
-        if (!attemptedSave) return null;
-        if (editingComponent?.subcircuit && (!subcircuitDesc || !subcircuitDesc.trim())) {
-            return 'Please fill out this field';
+    const formatValue = (value, unit) => {
+        if (!value) return '-';
+        if (value >= 1000000 || value <= 0.000001) {
+            return `${value.toExponential(2)} ${unit || ''}`.trim();
         }
-        return null;
-    };
-
-    const getFailureModeNameError = (mode) => {
-        if (!attemptedSave) return null;
-        if (!mode.name || !mode.name.trim()) return 'Please fill out this field';
-        return null;
-    };
-
-    const getFailureModeValueError = (mode) => {
-        if (!attemptedSave) return null;
-        if (mode.value === null || mode.value === undefined || mode.value === '') {
-            return 'Please fill out this field';
-        }
-        return null;
-    };
-
-    const hasActiveFilters = searchQuery !== '' || selectedTypes.length > 0 || sortBy !== null;
-
-    // Sortable header component
-    const SortableHeader = ({ column, children }) => {
-        const isSorted = sortBy === column;
-        const Icon = isSorted
-            ? (sortDirection === 'asc' ? IconChevronUp : IconChevronDown)
-            : IconSelector;
-
-        return (
-            <Table.Th>
-                <UnstyledButton onClick={() => handleSort(column)} style={{ width: '100%' }}>
-                    <Group gap={4} justify="space-between" wrap="nowrap">
-                        <Text fw={500} size="sm">{children}</Text>
-                        <Center>
-                            <Icon size={14} stroke={1.5} style={{
-                                opacity: isSorted ? 1 : 0.5,
-                                transition: 'opacity 0.2s',
-                            }} />
-                        </Center>
-                    </Group>
-                </UnstyledButton>
-            </Table.Th>
-        );
+        return `${value} ${unit || ''}`.trim();
     };
 
     return (
         <Stack gap="lg">
-            {/* Header */}
-            <div>
-                <Title order={3}>
-                    Component configuration
+            <Group justify="space-between" align="start">
+                <div>
+                    <Text fw={500} size="lg">
+                        Component Configuration
+                    </Text>
+                    <Text size="sm" c="dimmed">
+                        Configure FIT rates, values, and failure modes for each component
+                    </Text>
                     {netlistFilename && (
-                        <Text component="span" c="dimmed" fw={400} size="lg">
-                            {' '}for {netlistFilename}
+                        <Text size="xs" c="dimmed" mt="xs">
+                            Parsed from: {netlistFilename}
                         </Text>
                     )}
-                </Title>
-                <Text size="sm" c="dimmed" mt={4}>
-                    Configure FIT rates and failure mode distributions for each component
-                </Text>
-            </div>
-
-            {/* Status Summary */}
-            {components.length > 0 && (
-                <Group gap="md" justify="space-between">
-                    <Group gap="md">
-                        <Badge size="lg" variant="light" color={ready === filteredComponents.length ? 'green' : 'yellow'}>
-                            {ready} / {filteredComponents.length} Ready
-                        </Badge>
-                        {needsAttention.length > 0 && (
-                            <Badge size="lg" variant="light" color="orange">
-                                {needsAttention.length} Need Attention
-                            </Badge>
-                        )}
-                        {hasActiveFilters && (
-                            <Badge size="lg" variant="light" color="blue">
-                                Showing {filteredComponents.length} of {components.length}
-                            </Badge>
-                        )}
-                        {sortBy && (
-                            <Badge size="lg" variant="light" color="grape">
-                                {sortBy === 'status' ? (
-                                    sortDirection === 'asc' ? 'Needs Attention First' : 'Ready First'
-                                ) : (
-                                    `Sorted by ${sortBy === 'fit_rate' ? 'FIT Rate' : 'Failure Modes'
-                                    } (${sortDirection === 'asc' ? 'Ascending' : 'Descending'})`
-                                )}
-                            </Badge>
-                        )}
-                    </Group>
-
-                    {hasActiveFilters && (
-                        <Button variant="light" color="gray" onClick={handleClearFilters}>
-                            Clear All
-                        </Button>
-                    )}
+                </div>
+                <Group>
+                    <Badge color="green" size="lg">
+                        {ready} Ready
+                    </Badge>
+                    <Badge color="orange" size="lg">
+                        {needsAttention.length} Need Attention
+                    </Badge>
                 </Group>
+            </Group>
+
+            {/* Filters */}
+            <Card padding="md" withBorder>
+                <Stack gap="md">
+                    <Group grow>
+                        <TextInput
+                            placeholder="Search components..."
+                            leftSection={<IconSearch size={16} />}
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            rightSection={
+                                searchQuery && (
+                                    <ActionIcon variant="subtle" onClick={() => setSearchQuery('')}>
+                                        <IconX size={16} />
+                                    </ActionIcon>
+                                )
+                            }
+                        />
+                        <MultiSelect
+                            placeholder="Filter by type"
+                            data={componentTypes}
+                            value={selectedTypes}
+                            onChange={setSelectedTypes}
+                            leftSection={<IconFilter size={16} />}
+                            clearable
+                            searchable
+                        />
+                    </Group>
+                    {(searchQuery || selectedTypes.length > 0) && (
+                        <Group justify="space-between">
+                            <Text size="sm" c="dimmed">
+                                Showing {filteredComponents.length} of {components.length} components
+                            </Text>
+                            <Button variant="subtle" size="xs" onClick={handleClearFilters}>
+                                Clear filters
+                            </Button>
+                        </Group>
+                    )}
+                </Stack>
+            </Card>
+
+            {needsAttention.length > 0 && (
+                <Alert icon={<IconAlertCircle size={16} />} color="orange">
+                    <Text size="sm">
+                        {needsAttention.length} component{needsAttention.length !== 1 ? 's' : ''} need{needsAttention.length === 1 ? 's' : ''} configuration
+                        before processing can begin
+                    </Text>
+                </Alert>
             )}
 
-            {/* Table with Filters */}
-            {components.length === 0 ? (
+            {/* Components Table */}
+            {filteredComponents.length === 0 ? (
                 <Alert icon={<IconAlertCircle size={16} />} color="gray">
-                    No components found. Upload a netlist first.
+                    No components match your filters.
                 </Alert>
             ) : (
-                <Grid gutter="md">
-                    {/* Left Panel: Type Filter */}
-                    <Grid.Col span={{ base: 12, md: 3 }}>
-                        <Paper p="md" withBorder>
-                            <Group justify="space-between" mb="md">
-                                <Group gap="xs">
-                                    <IconFilter size={18} />
-                                    <Text fw={500}>Filter by Type</Text>
-                                </Group>
-                                {selectedTypes.length > 0 && (
-                                    <Button size="xs" variant="subtle" onClick={() => setSelectedTypes([])}>
-                                        Clear
-                                    </Button>
-                                )}
-                            </Group>
-                            <Stack gap="xs">
-                                {componentTypes.map((type) => {
-                                    const typeCount = components.filter(c => c.type === type).length;
+                <Card withBorder>
+                    <ScrollArea>
+                        <Table striped highlightOnHover>
+                            <Table.Thead>
+                                <Table.Tr>
+                                    <Table.Th>Component</Table.Th>
+                                    <Table.Th>Type</Table.Th>
+                                    <Table.Th>Subtype</Table.Th>
+                                    <SortableHeader column="value">Value/Model</SortableHeader>
+                                    <Table.Th>Unit</Table.Th>
+                                    <SortableHeader column="fit_rate">FIT Rate</SortableHeader>
+                                    {/* Only show Failure Modes column for non-MIL-HDBK standards */}
+                                    {!isMilHdbk && <SortableHeader column="failure_modes">Failure Modes</SortableHeader>}
+                                    <SortableHeader column="status">Status</SortableHeader>
+                                    <Table.Th>Actions</Table.Th>
+                                </Table.Tr>
+                            </Table.Thead>
+                            <Table.Tbody>
+                                {filteredComponents.map((component) => {
+                                    const isReady = component.fit_rate > 0 &&
+                                        (isMilHdbk || (component.failure_modes && Object.keys(component.failure_modes).length > 0)) &&
+                                        (!component.subcircuit || component.subcircuit_description);
+
                                     return (
-                                        <Checkbox
-                                            key={type}
-                                            label={
-                                                <Group gap="xs" justify="space-between" style={{ width: '100%' }}>
-                                                    <Text size="sm">{type}</Text>
-                                                    <Badge size="xs" variant="light">{typeCount}</Badge>
+                                        <Table.Tr key={component.id}>
+                                            <Table.Td>
+                                                <Group gap="xs">
+                                                    <Text fw={500}>{component.name}</Text>
+                                                    {component.type === 'subcircuit' && (
+                                                        <Badge size="xs" color="purple" variant="light">
+                                                            Subcircuit
+                                                        </Badge>
+                                                    )}
                                                 </Group>
-                                            }
-                                            checked={selectedTypes.includes(type)}
-                                            onChange={() => handleTypeToggle(type)}
-                                        />
+                                            </Table.Td>
+                                            <Table.Td>
+                                                <Text size="sm">{component.type}</Text>
+                                            </Table.Td>
+                                            <Table.Td>
+                                                <Text size="sm" c="dimmed">
+                                                    {component.subtype || '-'}
+                                                </Text>
+                                            </Table.Td>
+                                            {/* FIXED: Show value or model */}
+                                            <Table.Td>
+                                                {component.type === 'subcircuit' ? (
+                                                    <Text size="sm" c={component.model ? undefined : 'dimmed'}>
+                                                        {component.model || 'Not set'}
+                                                    </Text>
+                                                ) : (
+                                                    <Text size="sm">
+                                                        {formatValue(component.value, component.unit)}
+                                                    </Text>
+                                                )}
+                                            </Table.Td>
+                                            {/* FIXED: Show unit or dash */}
+                                            <Table.Td>
+                                                {component.type === 'subcircuit' ? (
+                                                    <Text c="dimmed" size="sm">-</Text>
+                                                ) : (
+                                                    <Text size="sm">{component.unit || '-'}</Text>
+                                                )}
+                                            </Table.Td>
+                                            <Table.Td>
+                                                {component.fit_rate ? (
+                                                    <Text size="sm">{component.fit_rate} FIT</Text>
+                                                ) : (
+                                                    <Text size="sm" c="dimmed">Not set</Text>
+                                                )}
+                                            </Table.Td>
+                                            {/* Only show Failure Modes cell for non-MIL-HDBK standards */}
+                                            {!isMilHdbk && (
+                                                <Table.Td>
+                                                    {component.failure_modes && Object.keys(component.failure_modes).length > 0 ? (
+                                                        <Text size="sm">{Object.keys(component.failure_modes).length} modes</Text>
+                                                    ) : (
+                                                        <Text size="sm" c="dimmed">Not configured</Text>
+                                                    )}
+                                                </Table.Td>
+                                            )}
+                                            <Table.Td>
+                                                {isReady ? (
+                                                    <Badge color="green" variant="light">
+                                                        <Group gap={4}>
+                                                            <IconCheck size={14} />
+                                                            Ready
+                                                        </Group>
+                                                    </Badge>
+                                                ) : (
+                                                    <Badge color="orange" variant="light">
+                                                        Needs attention
+                                                    </Badge>
+                                                )}
+                                            </Table.Td>
+                                            <Table.Td>
+                                                <Button
+                                                    size="xs"
+                                                    variant="light"
+                                                    leftSection={<IconEdit size={14} />}
+                                                    onClick={() => handleEdit(component)}
+                                                >
+                                                    Edit
+                                                </Button>
+                                            </Table.Td>
+                                        </Table.Tr>
                                     );
                                 })}
-                            </Stack>
-                        </Paper>
-                    </Grid.Col>
-
-                    {/* Right Panel: Search and Table */}
-                    <Grid.Col span={{ base: 12, md: 9 }}>
-                        <Stack gap="md">
-                            {/* Search Box */}
-                            <TextInput
-                                placeholder="Search by component name..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                leftSection={<IconSearch size={16} />}
-                                style={{ flex: 1 }}
-                                rightSection={
-                                    searchQuery && (
-                                        <Button size="xs" variant="subtle" onClick={() => setSearchQuery('')}>
-                                            Clear
-                                        </Button>
-                                    )
-                                }
-                                rightSectionWidth={searchQuery ? 70 : 0}
-                            />
-
-                            {/* Components Table */}
-                            {filteredComponents.length === 0 ? (
-                                <Alert icon={<IconAlertCircle size={16} />} color="gray">
-                                    No components match your filters.
-                                </Alert>
-                            ) : (
-                                <Card withBorder>
-                                    <ScrollArea>
-                                        <Table striped highlightOnHover>
-                                            <Table.Thead>
-                                                <Table.Tr>
-                                                    <Table.Th>Component</Table.Th>
-                                                    <Table.Th>Type</Table.Th>
-                                                    <Table.Th>Subtype</Table.Th>
-                                                    <SortableHeader column="fit_rate">FIT Rate</SortableHeader>
-                                                    <SortableHeader column="failure_modes">Failure Modes</SortableHeader>
-                                                    <SortableHeader column="status">Status</SortableHeader>
-                                                    <Table.Th>Actions</Table.Th>
-                                                </Table.Tr>
-                                            </Table.Thead>
-                                            <Table.Tbody>
-                                                {filteredComponents.map((component) => {
-                                                    const isReady = component.fit_rate > 0 &&
-                                                        component.failure_modes &&
-                                                        Object.keys(component.failure_modes).length > 0 &&
-                                                        (!component.subcircuit || component.subcircuit_description);
-
-                                                    return (
-                                                        <Table.Tr key={component.id}>
-                                                            <Table.Td>
-                                                                <Text fw={500}>{component.name}</Text>
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                <Text size="sm">{component.type}</Text>
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                <Text size="sm" c="dimmed">
-                                                                    {component.subtype || '-'}
-                                                                </Text>
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {component.fit_rate ? (
-                                                                    <Text size="sm">{component.fit_rate} FIT</Text>
-                                                                ) : (
-                                                                    <Text size="sm" c="dimmed">Not set</Text>
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {component.failure_modes && Object.keys(component.failure_modes).length > 0 ? (
-                                                                    <Text size="sm">{Object.keys(component.failure_modes).length} modes</Text>
-                                                                ) : (
-                                                                    <Text size="sm" c="dimmed">Not configured</Text>
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                {isReady ? (
-                                                                    <Badge color="green" variant="light">
-                                                                        <Group gap={4}>
-                                                                            <IconCheck size={14} />
-                                                                            Ready
-                                                                        </Group>
-                                                                    </Badge>
-                                                                ) : (
-                                                                    <Badge color="orange" variant="light">
-                                                                        Needs attention
-                                                                    </Badge>
-                                                                )}
-                                                            </Table.Td>
-                                                            <Table.Td>
-                                                                <Button
-                                                                    size="xs"
-                                                                    variant="light"
-                                                                    leftSection={<IconEdit size={14} />}
-                                                                    onClick={() => handleEdit(component)}
-                                                                >
-                                                                    Edit
-                                                                </Button>
-                                                            </Table.Td>
-                                                        </Table.Tr>
-                                                    );
-                                                })}
-                                            </Table.Tbody>
-                                        </Table>
-                                    </ScrollArea>
-                                </Card>
-                            )}
-                        </Stack>
-                    </Grid.Col>
-                </Grid>
+                            </Table.Tbody>
+                        </Table>
+                    </ScrollArea>
+                </Card>
             )}
 
-            {/* Edit Modal */}
+            {/* FIXED: Edit Modal with Model Support */}
             <Modal
                 opened={modalOpen}
-                onClose={handleCancel}
-                title={`Configure ${editingComponent?.name}`}
-                size="lg"
+                onClose={() => setModalOpen(false)}
+                title={<Text fw={600} size="lg">Edit Component: {editingComponent?.name}</Text>}
+                size="xl"
             >
                 <Stack gap="md">
-                    {/* Subcircuit Description (if applicable) */}
-                    {editingComponent?.subcircuit && (
-                        <Textarea
-                            label="Subcircuit Description"
-                            description="Required for subcircuit components"
-                            placeholder="Describe the function of this subcircuit..."
-                            value={subcircuitDesc}
-                            onChange={(e) => setSubcircuitDesc(e.target.value)}
-                            minRows={3}
-                            disabled={saving}
-                            required
-                            error={getSubcircuitDescError()}
+                    {/* Component Value or Model */}
+                    <Divider label="Component Value" labelPosition="left" />
+                    {editingComponent?.type === 'subcircuit' ? (
+                        // NEW: Show model field for subcircuits
+                        <TextInput
+                            label="Model"
+                            description="Component model name (e.g., AD8630, LM358)"
+                            placeholder="Enter model name"
+                            value={componentModel}
+                            onChange={(e) => setComponentModel(e.target.value)}
                         />
+                    ) : (
+                        // Show value and unit for regular components
+                        <Group grow>
+                            <NumberInput
+                                label="Value"
+                                description="Component value from netlist (optional)"
+                                placeholder="Enter value"
+                                value={componentValue}
+                                onChange={setComponentValue}
+                                min={0}
+                                step={0.0001}
+                                decimalScale={10}
+                                allowNegative={false}
+                            />
+                            <TextInput
+                                label="Unit"
+                                description="e.g., Ω, F, H, V, A"
+                                placeholder="Unit"
+                                value={componentUnit}
+                                onChange={(e) => setComponentUnit(e.target.value)}
+                            />
+                        </Group>
                     )}
 
-                    {/* Subtype Selection */}
-                    <Select
-                        label="Component Subtype"
-                        description="Specific subtype for reliability calculation per IEC 62380"
-                        placeholder="Select subtype"
-                        value={subtype}
-                        onChange={setSubtype}
-                        data={getSubtypesForType(editingComponent?.type).map(st => ({
-                            value: st,
-                            label: st.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-                        }))}
-                        disabled={saving || subtypesLoading}
-                        searchable
-                        clearable={false}
-                    />
+                    {/* Reliability Data */}
+                    <Divider label="Reliability Data" labelPosition="left" />
+                    <Group grow>
+                        <Select
+                            label="Subtype"
+                            description="Component subtype for IEC 62380"
+                            placeholder="Select subtype"
+                            data={getSubtypesForType(editingComponent?.type) || []}
+                            value={subtype}
+                            onChange={setSubtype}
+                            searchable
+                            required
+                            error={attemptedSave && !subtype}
+                        />
+                        <NumberInput
+                            label="FIT Rate"
+                            description="Failure rate in FIT (1 FIT = 1 failure per 10⁹ hours)"
+                            placeholder="Enter FIT rate"
+                            value={fitRate}
+                            onChange={setFitRate}
+                            min={0}
+                            required
+                            error={attemptedSave && (!fitRate || fitRate <= 0)}
+                        />
+                    </Group>
 
-                    {/* FIT Rate */}
-                    <NumberInput
-                        label="FIT Rate"
-                        description="Failure rate in FIT (Failures In Time) - must be greater than 0"
-                        placeholder="Enter FIT rate"
-                        value={fitRate}
-                        onChange={(value) => setFitRate(value)}
-                        min={0}
-                        step={0.1}
-                        decimalScale={2}
-                        disabled={saving}
-                        required
-                        error={getFitRateError()}
-                    />
+                    {/* Subcircuit Description */}
+                    {editingComponent?.subcircuit && (
+                        <>
+                            <Divider label="Subcircuit Information" labelPosition="left" />
+                            <Textarea
+                                label="Subcircuit Description"
+                                description="Describe the purpose and functionality of this subcircuit"
+                                placeholder="Enter description"
+                                value={subcircuitDesc}
+                                onChange={(e) => setSubcircuitDesc(e.target.value)}
+                                minRows={3}
+                                required
+                                error={attemptedSave && (!subcircuitDesc || !subcircuitDesc.trim())}
+                            />
+                        </>
+                    )}
 
-                    {/* Failure Modes Section */}
-                    <div>
-                        <Group justify="space-between" mb="xs">
-                            <Text fw={500} size="sm">
-                                Failure Mode Distributions
-                            </Text>
-                            <Badge color={Math.abs(totalDistribution - 100) < 0.01 ? 'green' : 'red'}>
-                                Total: {totalDistribution.toFixed(1)}%
-                            </Badge>
-                        </Group>
+                    {/* Failure Modes - Only shown for non-MIL-HDBK standards */}
+                    {!isMilHdbk && (
+                        <>
+                            <Divider label="Failure Modes" labelPosition="left" />
+                            <Stack gap="sm">
+                                {failureModes.map((mode, index) => (
+                                    <Group key={mode.id} align="start">
+                                        <TextInput
+                                            placeholder="Failure mode name"
+                                            value={mode.name}
+                                            onChange={(e) => updateFailureModeName(mode.id, e.target.value)}
+                                            style={{ flex: 2 }}
+                                            error={attemptedSave && (!mode.name || !mode.name.trim())}
+                                        />
+                                        <NumberInput
+                                            placeholder="Distribution %"
+                                            value={mode.value}
+                                            onChange={(val) => updateFailureModeValue(mode.id, val)}
+                                            min={0}
+                                            max={100}
+                                            style={{ flex: 1 }}
+                                            error={attemptedSave && (mode.value === null || mode.value === undefined || mode.value === '')}
+                                        />
+                                        <ActionIcon
+                                            color="red"
+                                            variant="light"
+                                            onClick={() => removeFailureMode(mode.id)}
+                                            disabled={failureModes.length === 1}
+                                        >
+                                            <IconTrash size={16} />
+                                        </ActionIcon>
+                                    </Group>
+                                ))}
 
-                        <Text size="xs" c="dimmed" mb="md">
-                            At least one failure mode required. Total must sum to 100%.
-                        </Text>
-
-                        {attemptedSave && failureModes.length === 0 && (
-                            <Alert icon={<IconAlertCircle size={16} />} color="red" mb="md">
-                                At least one failure mode is required
-                            </Alert>
-                        )}
-
-                        {attemptedSave && Math.abs(totalDistribution - 100) > 0.01 && failureModes.length > 0 && (
-                            <Alert icon={<IconAlertCircle size={16} />} color="red" mb="md">
-                                Failure modes must sum to 100% (current: {totalDistribution.toFixed(1)}%)
-                            </Alert>
-                        )}
-
-                        <Stack gap="xs">
-                            {failureModes.map((mode) => (
-                                <Group key={mode.id} gap="xs" align="flex-start">
-                                    <TextInput
-                                        label="Failure Mode Name"
-                                        placeholder="e.g., open_circuit, short_circuit, thermal_runaway"
-                                        value={mode.name}
-                                        onChange={(e) => updateFailureModeName(mode.id, e.target.value)}
-                                        style={{ flex: 1 }}
-                                        disabled={saving}
-                                        required
-                                        error={getFailureModeNameError(mode)}
-                                    />
-                                    <NumberInput
-                                        label="Distribution (%)"
-                                        placeholder="0-100%"
-                                        value={mode.value}
-                                        onChange={(val) => updateFailureModeValue(mode.id, val)}
-                                        min={0}
-                                        max={100}
-                                        step={0.1}
-                                        decimalScale={2}
-                                        style={{ flex: 1 }}
-                                        disabled={saving}
-                                        required
-                                        error={getFailureModeValueError(mode)}
-                                    />
-                                    <ActionIcon
-                                        color="red"
-                                        variant="subtle"
-                                        onClick={() => removeFailureMode(mode.id)}
-                                        disabled={saving}
-                                        style={{ marginTop: 20 }}
+                                <Group justify="space-between">
+                                    <Button
+                                        variant="light"
+                                        leftSection={<IconPlus size={16} />}
+                                        onClick={addFailureMode}
                                     >
-                                        <IconTrash size={18} />
-                                    </ActionIcon>
+                                        Add Failure Mode
+                                    </Button>
+                                    <Text
+                                        size="sm"
+                                        fw={500}
+                                        c={Math.abs(totalDistribution - 100) > 0.01 ? 'red' : 'green'}
+                                    >
+                                        Total: {totalDistribution.toFixed(1)}% {Math.abs(totalDistribution - 100) > 0.01 && '(must equal 100%)'}
+                                    </Text>
                                 </Group>
-                            ))}
-
-                            <Button
-                                variant="light"
-                                leftSection={<IconPlus size={16} />}
-                                onClick={addFailureMode}
-                                disabled={saving}
-                                fullWidth
-                            >
-                                Add Failure Mode
-                            </Button>
-                        </Stack>
-                    </div>
+                            </Stack>
+                        </>
+                    )}
 
                     {/* Action Buttons */}
                     <Group justify="flex-end" mt="md">
-                        <Button variant="subtle" onClick={handleCancel} disabled={saving}>
+                        <Button variant="default" onClick={() => setModalOpen(false)}>
                             Cancel
                         </Button>
                         <Button onClick={handleSave} loading={saving}>

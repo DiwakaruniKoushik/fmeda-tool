@@ -65,6 +65,9 @@ class ProjectResponse(BaseModel):
 class ComponentBase(BaseModel):
     name: str
     type: str
+    value: Optional[float] = None  # For regular components
+    unit: Optional[str] = None  # For regular components
+    model: Optional[str] = None  # NEW: For subcircuits
     subtype: Optional[str] = None
     subcircuit: Optional[str] = None
     subcircuit_description: Optional[str] = None
@@ -84,7 +87,10 @@ class ComponentCreate(ComponentBase):
 class ComponentUpdate(BaseModel):
     type: Optional[str] = None
     subtype: Optional[str] = None
-    subcircuit_description: Optional[str] = None  # Updated field name
+    subcircuit_description: Optional[str] = None
+    value: Optional[float] = None  # Component value (resistance, capacitance, etc.)
+    unit: Optional[str] = None  # Unit (Ω, F, H, V, A, etc.)
+    model: Optional[str] = None  # NEW
     fit_rate: Optional[float] = None
     delta_tj: Optional[float] = None
     failure_modes: Optional[Dict[str, float]] = None
@@ -108,11 +114,12 @@ class ComponentResponse(BaseModel):
     subcircuit_description: Optional[str]
     value: Optional[float]
     unit: Optional[str]
+    model: Optional[str] = None  # NEW: For subcircuits - ADD THIS LINE
     parameters: Dict[str, Any]
-    nodes: List[str]  # Changed from connections to nodes
+    nodes: List[str]
     fit_rate: Optional[float]
     delta_tj: Optional[float]
-    failure_modes: Dict[str, float]  # Added failure modes as JSON
+    failure_modes: Dict[str, float]
     needs_attention: bool
     validation_errors: Optional[List[str]]
     
@@ -138,9 +145,12 @@ class ComponentBulkUpdate(BaseModel):
 
 class ParsedComponentData(BaseModel):
     """Data for a single parsed component"""
-    name: str  # Add this back
+    name: str
     type: str  # Raw SPICE type (resistor, capacitor, etc.)
-    nodes: List[str]
+    nodes: List[str] = []
+    value: Optional[float] = None  # Component value
+    unit: Optional[str] = None  # Unit string
+    model: Optional[str] = None  # NEW: For subcircuits - ADD THIS LINE
     is_subcircuit: bool = False
     is_unknown: bool = False
     needs_attention: bool = False
@@ -155,12 +165,14 @@ class NetlistParseResponse(BaseModel):
     statistics: Dict[str, int]
     parse_warnings: List[str]
 
-# Add a new schema for bulk create that includes the name
 class ComponentCreateData(BaseModel):
     """Component data with name for bulk creation"""
     name: str
     type: str
     nodes: List[str]
+    value: Optional[float] = None
+    unit: Optional[str] = None
+    model: Optional[str] = None  # NEW: For subcircuits - ADD THIS LINE
     is_subcircuit: bool = False
     is_unknown: bool = False
     needs_attention: bool = False
@@ -431,3 +443,38 @@ class ProjectAIConfigResponse(BaseModel):
     project_id: UUID
     ai_enabled_fields: Dict[str, bool]
     warnings: List[str] = []
+
+# ============= MIL-HDBK-217F Schemas =============
+
+class MilHdbkEnvironmentalFactorResponse(BaseModel):
+    """Response model for a MIL-HDBK-217F environmental factor"""
+    id: UUID
+    environment: str
+    symbol: str
+    description: str
+    pi_e_value: float
+    display_order: int
+    created_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+
+class MilHdbkProjectConfigCreate(BaseModel):
+    """Request to create/update MIL-HDBK-217F project configuration"""
+    environmental_factor_id: UUID = Field(..., description="Selected environmental factor")
+
+
+class MilHdbkProjectConfigResponse(BaseModel):
+    """Response model for MIL-HDBK-217F project configuration"""
+    id: UUID
+    project_id: UUID
+    environmental_factor_id: UUID
+    created_at: datetime
+    updated_at: Optional[datetime]
+    
+    # Include the actual environmental factor details for convenience
+    environmental_factor: MilHdbkEnvironmentalFactorResponse
+    
+    class Config:
+        from_attributes = True

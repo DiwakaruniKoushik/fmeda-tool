@@ -13,12 +13,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, declarative_base
 from sqlalchemy.sql import func
+
 import uuid
+
+# Import Base from the new base.py file
+from infrastructure.database.base import Base
 
 # Import the updated ComponentType enum with all SPICE types
 from domain.models.component import ComponentType
-
-Base = declarative_base()
 
 # Add new SystemConfig table (add this class to the file)
 class SystemConfig(Base):
@@ -110,6 +112,7 @@ class Component(Base):
     subtype = Column(String(100))  # Store as string for flexibility
     subcircuit = Column(String(255))  # Name of subcircuit if applicable
     subcircuit_description = Column(Text)  # Description of subcircuit
+    model = Column(String(255))  # NEW: For subcircuits - model name
     
     # Electrical properties
     value = Column(Float)

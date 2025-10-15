@@ -1,3 +1,5 @@
+// frontend/src/components/Projects/ProjectTable.jsx
+
 import { useNavigate } from 'react-router-dom';
 import {
     Table,
@@ -14,7 +16,7 @@ import {
     IconEye,
     IconTrash,
 } from '@tabler/icons-react';
-import { formatDate } from '../../utils/helpers';
+import { formatDate, formatReliabilityStandard, getReliabilityStandardColor } from '../../utils/helpers';
 
 /**
  * ProjectTable Component
@@ -61,6 +63,19 @@ function ProjectTable({ projects, onDelete, onRefresh }) {
         });
     };
 
+    // Map status to badge color
+    const getStatusColor = (status) => {
+        const statusColors = {
+            created: 'gray',
+            components_loaded: 'blue',
+            configuration_complete: 'cyan',
+            processing: 'yellow',
+            completed: 'green',
+            error: 'red',
+        };
+        return statusColors[status] || 'gray';
+    };
+
     const rows = projects.map((project) => (
         <Table.Tr key={project.id}>
             {/* Project Name */}
@@ -77,30 +92,48 @@ function ProjectTable({ projects, onDelete, onRefresh }) {
                 </div>
             </Table.Td>
 
+            {/* Reliability Standard */}
+            <Table.Td>
+                <Badge
+                    color={getReliabilityStandardColor(project.reliability_standard)}
+                    variant="light"
+                >
+                    {formatReliabilityStandard(project.reliability_standard)}
+                </Badge>
+            </Table.Td>
+
+            {/* Status */}
+            <Table.Td>
+                <Badge color={getStatusColor(project.status)} variant="light">
+                    {project.status.replace(/_/g, ' ')}
+                </Badge>
+            </Table.Td>
+
             {/* Created Date */}
             <Table.Td>
-                <Text size="sm" c="dimmed">
-                    {formatDate(project.created_at)}
-                </Text>
+                <Text size="sm">{formatDate(project.created_at)}</Text>
+            </Table.Td>
+
+            {/* Created By */}
+            <Table.Td>
+                <Text size="sm">{project.created_by || '-'}</Text>
             </Table.Td>
 
             {/* Actions */}
             <Table.Td>
-                <Group gap={4} justify="flex-end">
-                    <Tooltip label="View Project" position="left">
+                <Group gap="xs" justify="flex-end">
+                    <Tooltip label="View details">
                         <ActionIcon
                             variant="subtle"
-                            color="blue"
                             onClick={() => navigate(`/projects/${project.id}`)}
                         >
                             <IconEye size={18} />
                         </ActionIcon>
                     </Tooltip>
-
-                    <Tooltip label="Delete Project" position="left">
+                    <Tooltip label="Delete project">
                         <ActionIcon
-                            variant="subtle"
                             color="red"
+                            variant="subtle"
                             onClick={() => handleDelete(project)}
                         >
                             <IconTrash size={18} />
@@ -112,21 +145,20 @@ function ProjectTable({ projects, onDelete, onRefresh }) {
     ));
 
     return (
-        <Paper withBorder>
-            <Table.ScrollContainer minWidth={800}>
-                <Table striped highlightOnHover verticalSpacing="sm">
-                    <Table.Thead>
-                        <Table.Tr>
-                            <Table.Th>Project Name</Table.Th>
-                            <Table.Th>Created</Table.Th>
-                            <Table.Th style={{ width: 100, textAlign: 'right' }}>
-                                Actions
-                            </Table.Th>
-                        </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>{rows}</Table.Tbody>
-                </Table>
-            </Table.ScrollContainer>
+        <Paper withBorder radius="md">
+            <Table highlightOnHover>
+                <Table.Thead>
+                    <Table.Tr>
+                        <Table.Th>Project</Table.Th>
+                        <Table.Th>Reliability Standard</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Created</Table.Th>
+                        <Table.Th>Created By</Table.Th>
+                        <Table.Th style={{ textAlign: 'right' }}>Actions</Table.Th>
+                    </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>{rows}</Table.Tbody>
+            </Table>
         </Paper>
     );
 }

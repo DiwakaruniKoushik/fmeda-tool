@@ -1,3 +1,5 @@
+// frontend/src/pages/ProjectDetail.jsx
+
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -34,6 +36,23 @@ import NetlistUpload from '../components/Netlist/NetlistUpload';
 import ComponentConfiguration from '../components/Netlist/ComponentConfiguration';
 import ProcessingPanel from '../components/Processing/ProcessingPanel';
 import FMEDAResultsTable from '../components/Results/FMEDAResultsTable';
+import MilHdbkSetup from '../components/ReliabilityStandards/MilHdbk/MilHdbkSetup';
+
+/**
+ * Get the appropriate setup component for the project's reliability standard
+ * @param {string} reliabilityStandard - The reliability standard enum value
+ * @returns {React.Component|null} Component for that standard, or null if none
+ */
+function getStandardSetupComponent(reliabilityStandard) {
+    const components = {
+        'MIL_HDBK_217F': MilHdbkSetup,
+        // Future standards:
+        // 'IEC_62380': IecSetup,
+        // 'TELCORDIA': TelcordiaSetup,
+    };
+
+    return components[reliabilityStandard] || null;
+}
 
 function ProjectDetail() {
     const { projectId } = useParams();
@@ -79,7 +98,7 @@ function ProjectDetail() {
     const readyForProcessing = hasComponents && hasValidComponents && hasGoals &&
         (!mechanismsRequired || hasMechanisms);
 
-    // Tab configuration with descriptions for tooltips
+    // Tab configuration
     const tabConfig = [
         {
             value: 'setup',
@@ -117,8 +136,12 @@ function ProjectDetail() {
     const renderTabContent = () => {
         switch (activeTab) {
             case 'setup':
+                // Get standard-specific setup component
+                const StandardSetupComponent = getStandardSetupComponent(project.reliability_standard);
+
                 return (
-                    <Stack gap="xl" pt="md">
+                    <Stack gap="lg" pt="md">
+                        {/* Safety Goals - Always shown */}
                         <div>
                             <Title order={3} mb="md">
                                 <Group gap="xs">
@@ -133,25 +156,48 @@ function ProjectDetail() {
                             />
                         </div>
 
-                        <div>
-                            <Group justify="space-between" mb="md">
-                                <Title order={3}>
-                                    <Group gap="xs">
-                                        <IconShield size={20} />
-                                        <span>Safety Mechanisms</span>
-                                    </Group>
-                                </Title>
-                                <Text size="sm" c="dimmed">
-                                    {mechanismsRequired ? 'Required' : 'Optional (not used in Tier 1)'}
+                        {/* Safety Mechanisms - Only shown in Tier 2+ */}
+                        {tierLevel >= 2 && (
+                            <div>
+                                <Group justify="space-between" mb="md">
+                                    <Title order={3}>
+                                        <Group gap="xs">
+                                            <IconShield size={20} />
+                                            <span>Safety Mechanisms</span>
+                                        </Group>
+                                    </Title>
+                                    <Text size="sm" c="dimmed">
+                                        Required
+                                    </Text>
+                                </Group>
+                                <SafetyMechanismsList
+                                    projectId={projectId}
+                                    mechanisms={safetyMechanisms}
+                                    onRefresh={refresh}
+                                />
+                            </div>
+                        )}
+
+                        {/* Environmental Factor - Shown if standard requires it */}
+                        {StandardSetupComponent && (
+                            <div>
+                                <StandardSetupComponent
+                                    project={project}
+                                    onUpdate={refresh}
+                                />
+                            </div>
+                        )}
+
+                        {/* Info note if mechanisms exist in Tier 1 */}
+                        {tierLevel === 1 && safetyMechanisms.length > 0 && (
+                            <Alert icon={<IconInfoCircle size={16} />} color="blue">
+                                <Text size="sm">
+                                    <strong>Note:</strong> You have created {safetyMechanisms.length} safety
+                                    mechanism(s), but they are hidden and not used in Tier 1 (Core Product).
+                                    Upgrade to Tier 2 (Residual Analysis) to view and use mechanisms in analysis.
                                 </Text>
-                            </Group>
-                            <SafetyMechanismsList
-                                projectId={projectId}
-                                mechanisms={safetyMechanisms}
-                                onRefresh={refresh}
-                                tierLevel={tierLevel}
-                            />
-                        </div>
+                            </Alert>
+                        )}
                     </Stack>
                 );
 
@@ -172,6 +218,7 @@ function ProjectDetail() {
                     <div style={{ paddingTop: 'var(--mantine-spacing-md)' }}>
                         <ComponentConfiguration
                             projectId={projectId}
+                            project={project}
                             components={components}
                             netlistFilename={project?.netlist_filename}
                             onRefresh={refresh}
@@ -233,6 +280,7 @@ function ProjectDetail() {
                         <Badge size="lg" variant="light" color="blue">
                             {safetyGoals.length}/3 Goals
                         </Badge>
+                        {/* Only show mechanisms badge in Tier 2+ */}
                         {mechanismsRequired && (
                             <Badge size="lg" variant="light" color="cyan">
                                 {safetyMechanisms.length}/5 Mechanisms
@@ -252,17 +300,6 @@ function ProjectDetail() {
                         {!hasGoals && <li>Add 1-3 safety goals</li>}
                         {mechanismsRequired && !hasMechanisms && <li>Add 1-5 safety mechanisms</li>}
                     </ul>
-                </Alert>
-            )}
-
-            {/* Tier 1 mechanism warning */}
-            {tierLevel === 1 && safetyMechanisms.length > 0 && (
-                <Alert icon={<IconAlertCircle size={16} />} color="blue">
-                    <Text size="sm">
-                        <strong>Note:</strong> You have created {safetyMechanisms.length} safety mechanism(s),
-                        but they are not used in analysis at Tier 1 (Core Product). Upgrade to Tier 2 (Residual
-                        Analysis) to enable mechanism-based coverage.
-                    </Text>
                 </Alert>
             )}
 

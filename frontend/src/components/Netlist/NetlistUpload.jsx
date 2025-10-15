@@ -42,8 +42,6 @@ function NetlistUpload({ projectId, hasExistingComponents, existingComponentCoun
 
             const result = await projectsAPI.parseNetlist(projectId, file);
 
-            console.log('Parse result:', result);
-
             if (!result.components) {
                 throw new Error('No components found in response');
             }
@@ -137,6 +135,9 @@ function NetlistUpload({ projectId, hasExistingComponents, existingComponentCoun
                 type: data.type,
                 subtype: data.subtype,
                 description: data.description,
+                value: data.value,          // ✅ ADD THIS LINE
+                unit: data.unit,            // ✅ ADD THIS LINE
+                model: data.model,
                 nodes: data.nodes,
                 is_subcircuit: data.is_subcircuit,
                 is_unknown: data.is_unknown,
