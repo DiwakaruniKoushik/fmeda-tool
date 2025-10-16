@@ -13,7 +13,7 @@ import uvicorn
 
 from config.settings import settings
 from infrastructure.database.connection import db_manager
-from api.routers import health, projects, processing, system, reliability_standards, mil_hdbk
+from api.routers import health, projects, processing, system, mil_hdbk
 
 from datetime import datetime
 from infrastructure.database.models import SystemConfig
@@ -26,6 +26,8 @@ from infrastructure.database.mil217f_models import (
     MIL217FLookupTable,
     MIL217FParameterDefault
 )
+
+from api.routers.reliability_standards import standards_list_router, mil217f_router
 
 # Configure logging
 logging.basicConfig(
@@ -264,13 +266,21 @@ async def global_exception_handler(request: Request, exc: Exception):
 # app.include_router(health.router, tags=["health"])
 app.include_router(health.router, prefix="/api/v1")
 app.include_router(projects.router, prefix="/api/v1")
-app.include_router(reliability_standards.router, prefix="/api/v1")
 app.include_router(processing.router, prefix="/api/v1")
 app.include_router(system.router, prefix="/api/v1")
+app.include_router(mil_hdbk.router, prefix="/api/v1/reliability-standards")
+
 # Register the MIL-HDBK router (add after other router registrations)
 app.include_router(
-    mil_hdbk.router, 
-    prefix="/api/v1/reliability-standards"  # Results in /api/v1/reliability-standards/mil-hdbk-217f
+    standards_list_router,
+    prefix="/api/v1/reliability-standards",
+    tags=["reliability-standards"]
+)
+
+app.include_router(
+    mil217f_router,
+    prefix="/api/v1/reliability-standards",
+    tags=["MIL-HDBK-217F"]
 )
 # Will add more routers here as we build them:
 # app.include_router(projects.router, prefix=f"{settings.api_prefix}/projects", tags=["projects"])

@@ -1,4 +1,4 @@
-# backend/api/routers/reliability_standards.py
+# backend/api/routers/reliability_standards/standards_list.py
 
 """
 Router for reliability standards endpoints.

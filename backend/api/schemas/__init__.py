@@ -1,4 +1,4 @@
-# backend/api/schemas.py
+# backend/api/schemas/__init__.py
 
 from typing import Union, List, Dict, Any, Optional
 from uuid import UUID
