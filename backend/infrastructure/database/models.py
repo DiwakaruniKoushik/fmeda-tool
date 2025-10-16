@@ -7,7 +7,7 @@ Maps domain models to database tables.
 """
 from sqlalchemy import (
     Column, String, Float, Boolean, JSON, Text,
-    ForeignKey, DateTime, Integer, Enum as SQLEnum,
+    ForeignKey, DateTime, Integer, Numeric, Enum as SQLEnum,
     UniqueConstraint, Index
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -53,6 +53,17 @@ class Project(Base):
     reliability_standard = Column(String(50), default="IEC_62380")
     safety_standard = Column(String(50), default="ISO_26262")
     mission_profile_id = Column(UUID(as_uuid=True), ForeignKey("mission_profiles.id"))
+
+    component_families = relationship(
+        "ComponentFamily", 
+        back_populates="project", 
+        cascade="all, delete-orphan"
+    )
+
+    # MIL-HDBK-217F project-level settings
+    mil217f_enabled = Column(Boolean, default=False)
+    mil217f_ambient_temp = Column(Numeric(5, 2), default=25.0)  # Default 25°C
+    mil217f_environment = Column(String(10), default='GB')  # Default: Ground, Benign
     
     # NEW: Store original netlist filename
     netlist_filename = Column(String(255), nullable=True)  # ADD THIS LINE
@@ -133,16 +144,41 @@ class Component(Base):
     needs_attention = Column(Boolean, default=False)
     validation_errors = Column(JSON, default=list)
     
+    # Component family membership (for batch operations)
+    family_id = Column(
+        UUID(as_uuid=True), 
+        ForeignKey("component_families.id"),
+        nullable=True
+    )
+
+    # MIL-HDBK-217F component-level data
+    mil217f_subtype_override_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("mil217f_component_definitions.id"),
+        nullable=True
+    )
+    mil217f_operating_power = Column(Numeric(10, 6), nullable=True)  # Watts
+    mil217f_operating_voltage = Column(Numeric(10, 6), nullable=True)  # Volts
+    mil217f_junction_temp = Column(Numeric(5, 2), nullable=True)  # °C - For transistors
+    mil217f_hotspot_temp = Column(Numeric(5, 2), nullable=True)  # °C - For inductors
+    mil217f_manual_fit = Column(Numeric(15, 6), nullable=True)  # User override FIT
+    mil217f_calculated_fit = Column(Numeric(15, 6), nullable=True)  # System calculated FIT
+    mil217f_calculation_timestamp = Column(DateTime, nullable=True)
+    
     # No timestamps at component level
     
     # Relationships
     project = relationship("Project", back_populates="components")
+    
+    family = relationship("ComponentFamily", back_populates="components")
+    mil217f_subtype_override = relationship("MIL217FComponentDefinition")
     
     # Unique constraint on project + name
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
         Index('idx_component_type', 'type'),
         Index('idx_component_needs_attention', 'needs_attention'),
+        Index('idx_component_family', 'family_id')
     )
 
 

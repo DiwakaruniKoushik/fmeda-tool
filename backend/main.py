@@ -19,6 +19,14 @@ from datetime import datetime
 from infrastructure.database.models import SystemConfig
 from infrastructure.database.seeds import mil_hdbk_environmental_factors
 
+from infrastructure.database.mil217f_models import (
+    ComponentFamily,
+    MIL217FComponentDefinition,
+    MIL217FFormula,
+    MIL217FLookupTable,
+    MIL217FParameterDefault
+)
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO if settings.is_production else logging.DEBUG,
@@ -40,6 +48,45 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Database connection failed")
 
     # REBUILD TABLES FROM SCRATCH IN DEVELOPMENT
+    # if settings.is_development:
+    #     logger.warning("Dropping and recreating all database tables...")
+    #     from infrastructure.database.models import Base
+    #     from sqlalchemy import text
+        
+    #     # First, drop all tables with CASCADE to handle dependencies
+    #     with db_manager.engine.connect() as conn:
+    #         conn.execute(text("DROP TABLE IF EXISTS mil_hdbk_project_config CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS mil_hdbk_environmental_factors CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS mil217f_parameter_defaults CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS mil217f_lookup_tables CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS mil217f_formulas CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS mil217f_component_definitions CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS component_families CASCADE"))
+            
+    #         # Drop all existing tables
+    #         conn.execute(text("DROP TABLE IF EXISTS fmeda_rows CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS component_failure_modes CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS components CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS safety_goals CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS safety_mechanisms CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS projects CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS mission_profiles CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS iec_parameters CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS failure_mode_library CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS system_config CASCADE"))  # NEW
+            
+    #         # Drop any old tables from previous schema
+    #         conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_components CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_failure_modes CASCADE"))
+    #         conn.execute(text("DROP TABLE IF EXISTS project_safety_mechanisms CASCADE"))
+
+    #         conn.commit()
+        
+    #     logger.info("Old tables dropped successfully")
+        
+    #     # Now create new tables
+    #     Base.metadata.create_all(bind=db_manager.engine)
+    #     logger.info("Database tables recreated successfully")
     if settings.is_development:
         logger.warning("Dropping and recreating all database tables...")
         from infrastructure.database.models import Base
@@ -47,31 +94,29 @@ async def lifespan(app: FastAPI):
         
         # First, drop all tables with CASCADE to handle dependencies
         with db_manager.engine.connect() as conn:
-            conn.execute(text("DROP TABLE IF EXISTS mil_hdbk_project_config CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS mil_hdbk_environmental_factors CASCADE"))
-            # Drop all existing tables
-            conn.execute(text("DROP TABLE IF EXISTS fmeda_rows CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS component_failure_modes CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS components CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS safety_goals CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS safety_mechanisms CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS projects CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS mission_profiles CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS iec_parameters CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS failure_mode_library CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS system_config CASCADE"))  # NEW
-            
-            # Drop any old tables from previous schema
-            conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_components CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS safety_mechanism_failure_modes CASCADE"))
-            conn.execute(text("DROP TABLE IF EXISTS project_safety_mechanisms CASCADE"))
+            # Drop the entire public schema and recreate it (nuclear option)
+            # This ensures ALL tables, indexes, and constraints are gone
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+            conn.execute(text("GRANT ALL ON SCHEMA public TO fmeda_user"))
+            conn.execute(text("GRANT ALL ON SCHEMA public TO public"))
             conn.commit()
-        
-        logger.info("Old tables dropped successfully")
+    
+        logger.info("Schema dropped and recreated successfully")
         
         # Now create new tables
         Base.metadata.create_all(bind=db_manager.engine)
         logger.info("Database tables recreated successfully")
+
+        from infrastructure.database.seeds.seed_mil217f_resistors import seed_all_resistor_data
+        session = db_manager.SessionLocal()
+        try:
+            result = seed_all_resistor_data(session)
+            logger.info(f"Seeded {result['definitions']} resistor definitions")
+        except Exception as e:
+            logger.error(f"Error seeding resistor data: {e}")
+        finally:
+            session.close()
 
         # NEW: Seed MIL-HDBK-217F environmental factors after table creation
         session = db_manager.SessionLocal()
