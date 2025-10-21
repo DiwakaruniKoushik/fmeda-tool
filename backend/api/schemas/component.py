@@ -105,6 +105,7 @@ class ComponentCreateData(BaseModel):
     is_unknown: bool = False
     needs_attention: bool = False
     needs_attention_reasons: List[str] = Field(default_factory=list)
+    description: Optional[str] = None # Optional description (for subcircuits)
     # NO subtype! Assigned during configuration
     # NO fit_rate! Calculated during configuration
 

@@ -154,7 +154,7 @@ Reference data for 44+ component styles. Defines:
 ```javascript
 {
   "style_code": "RCR",
-  "component_type": "Resistor",
+  "component_type": "resistor",
   "section": "9.1",
   "description": "Fixed, Composition (Insulated)",
   "required_user_inputs": [...],

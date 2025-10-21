@@ -9,6 +9,37 @@ from pydantic_settings import BaseSettings
 from pydantic import Field, field_validator
 import os
 
+# ============================================================================
+# Default Subtypes Configuration (User-Configurable)
+# ============================================================================
+
+# Default subtypes per reliability standard and component type
+# Users can configure these in the UI Settings page
+
+DEFAULT_SUBTYPES_MIL217F = {
+    "resistor": "RC_RCR",          # Fixed, Composition (most common)
+    "capacitor": "CC_CKR",         # Fixed, Ceramic (when implemented)
+    "inductor": "IL_ILR",          # Fixed Coil (when implemented)
+    "bjt": "QM_JANTXV",            # Transistor (when implemented)
+    "mosfet": "QM_JANTXV",         # Transistor (when implemented)
+    "jfet": "QM_JANTXV",           # Transistor (when implemented)
+}
+
+DEFAULT_SUBTYPES_IEC62380 = {
+    "resistor": "fixed_low_dissipation_film",
+    "capacitor": "fixed_plastic_paper",
+    "inductor": "standard_inductor",
+    "bjt": "low_power_transistor",
+    "mosfet": "low_power_transistor",
+    "jfet": "low_power_transistor",
+}
+
+# Map standards to their default subtypes
+STANDARD_DEFAULT_SUBTYPES = {
+    "MIL_HDBK_217F": DEFAULT_SUBTYPES_MIL217F,
+    "IEC_62380": DEFAULT_SUBTYPES_IEC62380,
+}
+
 
 class Settings(BaseSettings):
     """
@@ -103,6 +134,38 @@ class Settings(BaseSettings):
     
     # Logging
     log_level: str = Field(default="INFO", env="LOG_LEVEL")
+
+        # ========================================================================
+    # Default Subtype Configuration
+    # ========================================================================
+    
+    def get_default_subtype(self, reliability_standard: str, component_type: str) -> str:
+        """
+        Get default subtype for a component type and reliability standard.
+        
+        Args:
+            reliability_standard: "MIL_HDBK_217F", "IEC_62380", etc.
+            component_type: "resistor", "capacitor", etc. (lowercase)
+        
+        Returns:
+            Default subtype string, or "standard" if not configured
+        
+        Examples:
+            >>> settings.get_default_subtype("MIL_HDBK_217F", "resistor")
+            "RC_RCR"
+            
+            >>> settings.get_default_subtype("IEC_62380", "resistor")
+            "fixed_low_dissipation_film"
+        """
+        # Get the defaults dict for this standard
+        defaults = STANDARD_DEFAULT_SUBTYPES.get(reliability_standard, {})
+        
+        # Normalize component type (handle bjt/mosfet/jfet → transistor mapping if needed)
+        normalized_type = component_type.lower()
+        
+        # Get from dict, fallback to "standard"
+        return defaults.get(normalized_type, "standard")
+    
     
     @property
     def is_development(self) -> bool:

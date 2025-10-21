@@ -212,16 +212,17 @@ class NetlistParser:
                     parsed_comp.component_type = self.COMPONENT_TYPE_MAPPING[spice_type]
                     
                     # ================================================================
-                    # UPDATED: Simple default subtype assignment
+                    # UPDATED: Do NOT set subtype here!
                     # ================================================================
-                    # No more DEFAULT_SUBTYPES dictionary!
-                    # Just use a simple default string.
-                    # Proper subtype will be assigned during component configuration
-                    # when user selects MIL-217F style or IEC 62380 category.
+                    # Subtype will be assigned during bulk_create based on:
+                    # - Project's reliability standard
+                    # - Settings default subtypes (user-configurable)
+                    # 
+                    # Netlist parser should NOT make assumptions about subtypes!
                     
-                    parsed_comp.subtype = "standard"  # Simple default for all types
-                    
-                    logger.debug(f"Set default subtype 'standard' for {comp_name}")
+                    # Leave subtype as None - will be set by bulk_create
+                    parsed_comp.subtype = None
+                    logger.debug(f"Component {comp_name} subtype will be set during bulk_create")
                 
                 components[comp_name] = parsed_comp
                 

@@ -5,7 +5,7 @@ Project API Schemas (Universal - works with all reliability standards)
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Optional, Dict, List
 from uuid import UUID
 from datetime import datetime
 from enum import Enum
@@ -15,7 +15,6 @@ class ReliabilityStandard(str, Enum):
     """Supported reliability standards"""
     MIL_HDBK_217F = "MIL_HDBK_217F"
     IEC_62380 = "IEC_62380"
-    SIEMENS_SN29500 = "SIEMENS_SN29500"
 
 
 class ProjectStatus(str, Enum):
@@ -32,9 +31,9 @@ class ProjectCreate(BaseModel):
     """Request to create a new project"""
     name: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
-    reliability_standard: ReliabilityStandard = Field(
-        default=ReliabilityStandard.MIL_HDBK_217F,
-        description="Which reliability standard to use for FIT calculations"
+    reliability_standard: Optional[ReliabilityStandard] = Field(
+        default=None,  # ✅ Changed from required to optional with None default
+        description="Reliability standard (can be selected later in Components tab)"
     )
 
 
@@ -42,7 +41,25 @@ class ProjectUpdate(BaseModel):
     """Request to update a project"""
     name: Optional[str] = Field(None, min_length=1, max_length=255)
     description: Optional[str] = None
-    # Cannot change reliability_standard after creation!
+    # NOTE: Use /reliability-standard endpoint to change standard (safer)
+
+
+class SwitchReliabilityStandardRequest(BaseModel):
+    """Request to switch project's reliability standard"""
+    reliability_standard: ReliabilityStandard = Field(
+        ...,
+        description="New reliability standard to use"
+    )
+
+
+class SwitchReliabilityStandardResponse(BaseModel):
+    """Response after switching reliability standard"""
+    project_id: UUID
+    old_standard: Optional[str]
+    new_standard: str
+    components_updated: int
+    summary: Dict[str, int]
+    warnings: List[str] = Field(default_factory=list)
 
 
 class ProjectResponse(BaseModel):
@@ -50,7 +67,7 @@ class ProjectResponse(BaseModel):
     id: UUID
     name: str
     description: Optional[str]
-    reliability_standard: str
+    reliability_standard: Optional[str]  # ✅ Can be null
     status: str
     
     # Netlist
@@ -84,3 +101,7 @@ class ProjectDetailResponse(ProjectResponse):
     total_fmeda_rows: Optional[int] = None
     total_safety_goals: Optional[int] = None
     total_safety_mechanisms: Optional[int] = None
+    
+    # Reliability standard info
+    reliability_standard_name: Optional[str] = None  # Human-readable name
+    can_switch_standard: bool = False  # Whether switching is safe

@@ -26,7 +26,7 @@ def seed_rc_rcr_style(db):
     """
     style = {
         "style_code": "RC_RCR",  # Combined style code
-        "component_type": "Resistor",
+        "component_type": "resistor",
         "section": "9.1",
         "description": "Fixed, Composition (Insulated)",
         "specification": "MIL-R-39008",
@@ -204,7 +204,7 @@ def seed_rl_rlr_style(db):
     """
     style = {
         "style_code": "RL_RLR",
-        "component_type": "Resistor",
+        "component_type": "resistor",
         "section": "9.2",
         "description": "Fixed, Film (RL: MIL-R-22684, RLR: MIL-R-39017)",
         "specification": "MIL-R-22684 / MIL-R-39017",
@@ -381,7 +381,7 @@ def seed_rn_style(db):
     """
     style = {
         "style_code": "RN",
-        "component_type": "Resistor",
+        "component_type": "resistor",
         "section": "9.2",
         "description": "Fixed, Film (RN: MIL-R-10509/55182)",
         "specification": "MIL-R-10509 / MIL-R-55182",
@@ -567,7 +567,7 @@ def seed_all_resistor_styles(db):
     seed_rn_style(db)
     
     # Count total styles
-    count = db[CollectionNames.STYLES].count_documents({"component_type": "Resistor"})
+    count = db[CollectionNames.STYLES].count_documents({"component_type": "resistor"})
     logger.info(f"✓ Total resistor styles in MongoDB: {count}")
     
     return count
@@ -590,7 +590,7 @@ def main():
     logger.info(f"\n✓ MongoDB seeding complete: {count} resistor styles")
     
     # Show what was seeded
-    styles = list(db[CollectionNames.STYLES].find({"component_type": "Resistor"}))
+    styles = list(db[CollectionNames.STYLES].find({"component_type": "resistor"}))
     print("\nSeeded Styles:")
     print("=" * 70)
     for style in styles:

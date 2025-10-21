@@ -80,12 +80,12 @@ class Project(Base):
     name = Column(String(255), nullable=False)
     description = Column(Text)
     
-    # Which reliability standard to use (THIS IS THE ONLY STANDARD REFERENCE!)
+    # Which reliability standard to use. It can be null initially because the user selects in Components tab.
     reliability_standard = Column(
         String(50), 
-        nullable=False,
-        default="MIL_HDBK_217F"
-    )  # "MIL_HDBK_217F", "IEC_62380", "SIEMENS_SN29500", etc.
+        nullable=True,
+        default=None
+    )  # "MIL_HDBK_217F", "IEC_62380", etc.
     
     # ========================================================================
     # Netlist Data (Universal - all standards need circuit description)
@@ -183,11 +183,13 @@ class Project(Base):
     # ========================================================================
     
     def get_reliability_standard_name(self) -> str:
-        """Get human-readable name of reliability standard"""
+        """Get human-readable name, handle null"""
+        if not self.reliability_standard:
+            return "Not Selected"
+        
         standards_map = {
             "MIL_HDBK_217F": "MIL-HDBK-217F",
-            "IEC_62380": "IEC 62380",
-            "SIEMENS_SN29500": "Siemens SN 29500"
+            "IEC_62380": "IEC 62380"
         }
         return standards_map.get(self.reliability_standard, self.reliability_standard)
     

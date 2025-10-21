@@ -17,7 +17,7 @@ from domain.services.mil217f.sympy_calculator import SymPyCalculator, Calculatio
 
 RCR_STYLE_METADATA = {
     "style_code": "RC_RCR",
-    "component_type": "Resistor",
+    "component_type": "resistor",
     "section": "9.1",
     "description": "Fixed, Composition (Insulated)",
     "specification": "MIL-R-39008",
