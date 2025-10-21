@@ -10,7 +10,7 @@ from uuid import uuid4
 from unittest.mock import AsyncMock, patch
 import json
 
-from infrastructure.database.connection import db_manager
+from infrastructure.database.common.connection import db_manager
 from infrastructure.database.models import (
     Project, Component, SafetyGoal, SafetyMechanism
 )

@@ -1,168 +1,234 @@
+# backend/domain/models/component.py
+
 """
-Component domain models for FMEDA analysis with factory pattern.
-Represents electronic components parsed from netlists with type-safe subtypes.
+Universal Component Domain Model
+
+This module contains TRULY UNIVERSAL component models that work across ALL reliability standards.
+
+KEY PRINCIPLE: The Component model is 100% standard-agnostic.
+- Component.subtype is a simple string field (no enum enforcement)
+- Each standard defines its own subtype vocabulary
+- Standard-specific calculation data lives in MongoDB
+
+Standard-Specific Subtype Examples:
+┌──────────────────┬────────────────────────────────────────────┐
+│ Standard         │ Subtype/Style System                       │
+├──────────────────┼────────────────────────────────────────────┤
+│ MIL-HDBK-217F    │ Style codes: "RC_RCR", "CC_CKR", "RL_RLR" │
+│                  │ Stored in MongoDB as style_code            │
+├──────────────────┼────────────────────────────────────────────┤
+│ IEC 62380        │ Descriptive: "low_power_transistor",       │
+│                  │ "fixed_plastic_capacitor"                  │
+├──────────────────┼────────────────────────────────────────────┤
+│ Siemens SN29500  │ Would have its own categorization          │
+└──────────────────┴────────────────────────────────────────────┘
+
+Component-Specific Parameters (delta_tj, etc.):
+These belong in MongoDB standard-specific collections, NOT in Component model.
+
+Example: Junction temperature rise (delta_tj) for transistors
+- MIL-217F: Stored in mil217f_component_calculations.user_inputs.delta_tj
+- IEC 62380: Stored in iec62380_component_calculations.thermal_data.delta_tj
+- Different standards may calculate or use it differently
+
+The Component model only stores FINAL RESULTS (fit_rate) and circuit topology.
+
+Timestamps: Only tracked at Project level, not per-component.
 """
+
 from dataclasses import dataclass, field
-from typing import Dict, Optional, List, Any, Union
+from typing import Dict, Optional, List, Any
 from enum import Enum
-from datetime import datetime
-from abc import ABC, abstractmethod
 import uuid
 
 
+# ============================================================================
+# Component Types (Universal - SPICE-based)
+# ============================================================================
+
 class ComponentType(Enum):
-    """All SPICE component types supported by the system"""
+    """
+    All SPICE component types supported by the system.
+    
+    These are UNIVERSAL and recognized by all reliability standards.
+    Based on standard SPICE notation (R=resistor, C=capacitor, etc.)
+    """
+    # Basic passive components
     RESISTOR = "resistor"
     CAPACITOR = "capacitor"
     INDUCTOR = "inductor"
     COUPLED_INDUCTOR = "coupled_inductor"
+    
+    # Switching elements
     SWITCH = "switch"
+    
+    # Sources
     VOLTAGE_SOURCE = "voltage_source"
     CURRENT_SOURCE = "current_source"
+    
+    # Dependent sources (linear)
     LINEAR_VCCS = "linear_voltage_controlled_current_source"  # G
     LINEAR_VCVS = "linear_voltage_controlled_voltage_source"  # E
     LINEAR_CCCS = "linear_current_controlled_current_source"  # F
     LINEAR_CCVS = "linear_current_controlled_voltage_source"  # H
+    
+    # Non-linear dependent source
     NON_LINEAR_DEPENDENT = "non_linear_dependent_source"  # B
+    
+    # Transmission lines
     LOSSLESS_TRANSMISSION = "lossless_transmission_line"  # T
     LOSSY_TRANSMISSION = "lossy_transmission_line"  # O
     UNIFORM_RC_LINE = "uniform_distributed_rc_line_lossy"  # U
+    
+    # Semiconductors
     JUNCTION_DIODE = "junction_diode"
     BJT = "bipolar_junction_transistor"  # Q
     JFET = "junction_field_effect_transistor"  # J
     MOSFET = "mosfet"
     MESFET = "mesfet"  # Z
+    
+    # Subcircuits
     SUBCIRCUIT = "subcircuit"  # X
-    UNKNOWN = "unknown"  # For unrecognized types
-
-# Separate subtype enums for each component type
-class TransistorSubtype(Enum):
-    """Transistor subtypes from IEC 62380 Chapter 8."""
-    LOW_POWER = "low_power_transistor"
-    POWER = "power_transistor"
+    
+    # Unknown/unrecognized
+    UNKNOWN = "unknown"
 
 
-class CapacitorSubtype(Enum):
-    """Capacitor subtypes from IEC 62380 Chapter 10."""
-    FIXED_PLASTIC_PAPER = "fixed_plastic_paper"
-    FIXED_CERAMIC_CLASS_I = "fixed_ceramic_class_i"
-    FIXED_CERAMIC_CLASS_II = "fixed_ceramic_class_ii"
-    TANTALUM_SOLID = "tantalum_solid"
-    ALUMINUM_NON_SOLID = "aluminum_non_solid"
-    ALUMINUM_SOLID = "aluminum_solid"
-    ALUMINUM_POLYMER = "aluminum_polymer"
-    VARIABLE_CERAMIC = "variable_ceramic"
-
-
-class ResistorSubtype(Enum):
-    """Resistor subtypes from IEC 62380 Chapter 11."""
-    FIXED_LOW_DISSIPATION_FILM = "fixed_low_dissipation_film"
-    HOT_MOLDED_CARBON = "hot_molded_carbon"
-    FIXED_HIGH_DISSIPATION_FILM = "fixed_high_dissipation_film"
-    LOW_DISSIPATION_WIREWOUND = "low_dissipation_wirewound"
-    HIGH_DISSIPATION_WIREWOUND = "high_dissipation_wirewound"
-    SURFACE_MOUNT_LOW_DISSIPATION = "surface_mount_low_dissipation"
-
-
-class InductorSubtype(Enum):
-    """Inductor subtypes from IEC 62380 Chapter 12."""
-    STANDARD = "standard_inductor"
-    TRANSFORMER = "transformer"
-
-
-# Type alias for all possible subtypes
-ComponentSubtype = Union[
-    TransistorSubtype,
-    CapacitorSubtype,
-    ResistorSubtype,
-    InductorSubtype,
-    None
-]
-
-
-# Mapping of component types to their valid subtype classes
-SUBTYPE_REGISTRY = {
-    # Map all transistor types to TransistorSubtype
-    ComponentType.BJT: TransistorSubtype,
-    ComponentType.MOSFET: TransistorSubtype,
-    ComponentType.JFET: TransistorSubtype,
-    ComponentType.MESFET: TransistorSubtype,
-    # Other components
-    ComponentType.CAPACITOR: CapacitorSubtype,
-    ComponentType.RESISTOR: ResistorSubtype,
-    ComponentType.INDUCTOR: InductorSubtype,
-}
-
-# Default subtypes for each component type
-DEFAULT_SUBTYPES = {
-    # Transistor types
-    ComponentType.BJT: TransistorSubtype.LOW_POWER,
-    ComponentType.MOSFET: TransistorSubtype.LOW_POWER,
-    ComponentType.JFET: TransistorSubtype.LOW_POWER,
-    ComponentType.MESFET: TransistorSubtype.LOW_POWER,
-    # Other components
-    ComponentType.CAPACITOR: CapacitorSubtype.FIXED_PLASTIC_PAPER,
-    ComponentType.RESISTOR: ResistorSubtype.FIXED_LOW_DISSIPATION_FILM,
-    ComponentType.INDUCTOR: InductorSubtype.STANDARD,
-}
-
+# ============================================================================
+# Universal Component Model
+# ============================================================================
 
 @dataclass
 class Component:
     """
-    Represents an electronic component from a netlist.
-    Contains all information needed for FMEDA analysis.
-    Uses factory pattern for type-safe component creation.
+    Universal electronic component model.
+    
+    This model contains ONLY fields that are truly universal across ALL standards.
+    Everything else goes in MongoDB standard-specific collections.
+    
+    ┌────────────────────────────────────────────────────────────────────┐
+    │ Component Model (PostgreSQL)                                       │
+    ├────────────────────────────────────────────────────────────────────┤
+    │ • Basic identification: id, name, type                             │
+    │ • Circuit topology: value, unit, nodes, connections                │
+    │ • Final reliability result: fit_rate                               │
+    │ • Status: needs_attention, validation_errors                       │
+    └────────────────────────────────────────────────────────────────────┘
+                                  │
+                                  ↓
+    ┌────────────────────────────────────────────────────────────────────┐
+    │ Standard-Specific Data (MongoDB)                                   │
+    ├────────────────────────────────────────────────────────────────────┤
+    │ MIL-217F:        mil217f_component_calculations                    │
+    │   • style_code (e.g., "RC_RCR")                                    │
+    │   • user_inputs (temp, power, quality, delta_tj for transistors)   │
+    │   • calculated_values (pi_R, pi_Q, pi_E, etc.)                     │
+    │   • fit_results                                                    │
+    ├────────────────────────────────────────────────────────────────────┤
+    │ IEC 62380:       iec62380_component_calculations (future)          │
+    │   • subtype_iec (IEC-specific categorization)                      │
+    │   • mission_profile_phases                                         │
+    │   • thermal_data (including delta_tj for transistors)              │
+    │   • stress_factors                                                 │
+    └────────────────────────────────────────────────────────────────────┘
+    
+    Field Explanations:
+    
+    • id: Unique identifier (UUID)
+    
+    • name: Component designator from netlist (e.g., "R1", "Q5", "C12")
+    
+    • type: ComponentType enum - universal SPICE-based type
+    
+    • subtype: Optional[str] - Human-readable categorization
+        - NO enum enforcement - just a string
+        - Meaning varies by standard:
+            * MIL-217F: Might store style description or leave empty
+            * IEC 62380: Might store IEC category
+            * Standards manage their real taxonomy in MongoDB
+    
+    • subcircuit: Optional[str] - User-defined functional grouping
+        - Example: "Power Supply", "Signal Processing", "Motor Control"
+        - Helps organize large circuits for analysis
+    
+    • subcircuit_description: Optional[str] - Role in subcircuit
+    
+    • value: Optional[float] - Component electrical value
+        - Resistor: Ohms
+        - Capacitor: Farads
+        - Inductor: Henrys
+        - Transistor: Often None (no single "value")
+    
+    • unit: Optional[str] - Unit of the value ("Ω", "F", "H", etc.)
+    
+    • parameters: Dict[str, Any] - Additional electrical parameters
+        - From SPICE netlist
+        - Example: {"model": "2N2222", "temp": 27}
+    
+    • nodes: List[str] - Circuit node connections
+        - Example: ["n1", "n2"] for a 2-terminal component
+        - Used for circuit topology analysis
+    
+    • fit_rate: Optional[float] - FINAL FAILURE RATE (FIT)
+        - Single source of truth for reliability
+        - Calculated by standard-specific service (MIL217FService, IEC62380Service)
+        - Or manually provided by user
+        - Lives in PostgreSQL for fast FMEDA queries
+    
+    • needs_attention: bool - Requires user input
+        - True if missing required configuration
+        - False once FIT rate is calculated/provided
+    
+    • validation_errors: List[str] - What needs to be fixed
+    
+    NOTE: No timestamps at component level - tracked at Project level instead.
+    Project.created_at = when project created
+    Project.updated_at = when any project data changed
+    Project.completed_at = when FMEDA analysis completed
+    
+    ❌ REMOVED FIELDS:
+    • delta_tj - Component-specific, goes in standard calculation data
+    • Subtype enums - No enum enforcement, just use string
+    • created_at, updated_at - Only tracked at Project level
+    • Any standard-specific parameters
     """
+    
+    # Basic identification
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     name: str = ""  # e.g., "R1", "Q1", "C15"
     type: ComponentType = ComponentType.UNKNOWN
-    subtype: Optional[ComponentSubtype] = None  # Type-safe subtype
-    subcircuit: Optional[str] = None  # User-defined subcircuit membership
-    subcircuit_description: Optional[str] = None  # Role in the subcircuit
     
-    # Electrical properties
-    value: Optional[float] = None  # Component value (ohms, farads, etc.)
+    # Subtype - simple string, no enum enforcement!
+    subtype: Optional[str] = None  # e.g., "RC_RCR" (MIL-217F) or "low_power" (IEC)
+    
+    # User-defined organization
+    subcircuit: Optional[str] = None  # Functional grouping
+    subcircuit_description: Optional[str] = None  # Role in subcircuit
+    
+    # Electrical properties (from netlist)
+    value: Optional[float] = None  # Component value (Ω, F, H)
     unit: Optional[str] = None  # Unit of the value
-    parameters: Dict[str, Any] = field(default_factory=dict)  # Additional params
-    connections: Dict[str, str] = field(default_factory=dict)  # Node connections
+    parameters: Dict[str, Any] = field(default_factory=dict)  # SPICE parameters
+    nodes: List[str] = field(default_factory=list)  # Node connections
     
-    # Reliability data
-    fit_rate: Optional[float] = None  # User-provided or calculated FIT rate
-    delta_tj: Optional[float] = None  # Junction temperature rise (for transistors)
+    # Reliability data (FINAL RESULT ONLY)
+    fit_rate: Optional[float] = None  # Final FIT rate (single source of truth)
     
-    # Analysis flags
+    # Status flags
     needs_attention: bool = False  # Missing required information
     validation_errors: List[str] = field(default_factory=list)
     
-    # Metadata
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    updated_at: datetime = field(default_factory=datetime.utcnow)
-    
-    def __post_init__(self):
-        """Set default subtype if not provided and validate subtype."""
-        # Set default subtype if not provided
-        if self.subtype is None and self.type in DEFAULT_SUBTYPES:
-            self.subtype = DEFAULT_SUBTYPES[self.type]
-        
-        # Validate subtype matches component type
-        self._validate_subtype()
-    
-    def _validate_subtype(self):
-        """Internal validation to ensure subtype matches component type."""
-        if self.subtype is not None and self.type != ComponentType.UNKNOWN:
-            if self.type in SUBTYPE_REGISTRY:
-                valid_subtype_class = SUBTYPE_REGISTRY[self.type]
-                if not isinstance(self.subtype, valid_subtype_class):
-                    self.validation_errors.append(
-                        f"Invalid subtype {self.subtype} for component type {self.type}"
-                    )
-                    self.needs_attention = True
+    # NO timestamps - tracked at Project level only
     
     def validate(self) -> List[str]:
         """
-        Validate component has all required information for FMEDA.
-        Returns list of validation errors.
+        Validate component has minimum required information.
+        
+        Note: This only checks UNIVERSAL requirements.
+        Standard-specific validation happens in service layer.
+        
+        Returns:
+            List of validation errors (empty if valid)
         """
         errors = []
         
@@ -173,176 +239,196 @@ class Component:
         if self.type == ComponentType.UNKNOWN:
             errors.append(f"Component type not identified for {self.name}")
         
-        # Subtype validation (already done in _validate_subtype)
-        # Just check if there were subtype errors
-        if self.type != ComponentType.UNKNOWN and self.subtype is None:
-            errors.append(f"Subtype not specified for {self.name}")
-        
-        # FIT rate validation (for MVP, must be user-provided)
+        # FIT rate validation
         if self.fit_rate is None or self.fit_rate <= 0:
-            errors.append(f"FIT rate must be provided for {self.name}")
+            errors.append(f"FIT rate must be calculated or provided for {self.name}")
+            self.needs_attention = True
+        else:
+            self.needs_attention = False
         
-        # Transistor-specific validation
-        if self.type == ComponentType.TRANSISTOR and self.delta_tj is None:
-            errors.append(f"Junction temperature rise (ΔTj) required for transistor {self.name}")
-        
-        # Combine with existing validation errors
-        all_errors = errors + self.validation_errors
-        self.validation_errors = all_errors
-        self.needs_attention = len(all_errors) > 0
-        return all_errors
+        self.validation_errors = errors
+        return errors
     
-    def get_subtype_string(self) -> str:
-        """Get the string value of the subtype for database storage."""
-        if self.subtype is None:
-            return ""
-        return self.subtype.value if isinstance(self.subtype, Enum) else str(self.subtype)
+    def is_passive(self) -> bool:
+        """Check if component is a passive element (R, L, C)."""
+        return self.type in [
+            ComponentType.RESISTOR,
+            ComponentType.CAPACITOR,
+            ComponentType.INDUCTOR,
+        ]
     
-    def set_subtype_from_string(self, subtype_string: str) -> bool:
-        """
-        Set subtype from a string value (useful for database loading).
-        Returns True if successful, False otherwise.
-        """
-        if not subtype_string:
-            self.subtype = None
-            return True
-        
-        if self.type in SUBTYPE_REGISTRY:
-            subtype_class = SUBTYPE_REGISTRY[self.type]
-            try:
-                # Try to find the matching enum value
-                for subtype in subtype_class:
-                    if subtype.value == subtype_string:
-                        self.subtype = subtype
-                        return True
-            except Exception:
-                pass
-        
-        return False
+    def is_active(self) -> bool:
+        """Check if component is an active semiconductor device."""
+        return self.type in [
+            ComponentType.BJT,
+            ComponentType.MOSFET,
+            ComponentType.JFET,
+            ComponentType.MESFET,
+            ComponentType.JUNCTION_DIODE,
+        ]
+    
+    def is_transistor(self) -> bool:
+        """Check if component is a transistor."""
+        return self.type in [
+            ComponentType.BJT,
+            ComponentType.MOSFET,
+            ComponentType.JFET,
+            ComponentType.MESFET,
+        ]
 
+
+# ============================================================================
+# Component Factory (Simple Creation Helpers)
+# ============================================================================
 
 class ComponentFactory:
     """
-    Factory class for creating type-safe components.
-    Ensures proper subtype assignment based on component type.
+    Factory class for creating components.
+    Simplified - no subtype enums, just basic component creation.
     """
     
     @staticmethod
-    def create_transistor(
+    def create_from_spice(
         name: str,
-        transistor_type: ComponentType = ComponentType.BJT,  # Default to BJT
-        subtype: Optional[TransistorSubtype] = None,
-        delta_tj: Optional[float] = None,
-        **kwargs
-    ) -> Component:
-        """Create a transistor component with type-safe subtype."""
-        # Validate it's a transistor type
-        valid_types = [ComponentType.BJT, ComponentType.MOSFET, ComponentType.JFET, ComponentType.MESFET]
-        if transistor_type not in valid_types:
-            transistor_type = ComponentType.BJT  # Default to BJT
-        
-        return Component(
-            name=name,
-            type=transistor_type,
-            subtype=subtype or TransistorSubtype.LOW_POWER,
-            delta_tj=delta_tj,
-            **kwargs
-        )
-        
-    @staticmethod
-    def create_capacitor(
-        name: str,
-        subtype: Optional[CapacitorSubtype] = None,
+        spice_type: str,
         value: Optional[float] = None,
+        nodes: Optional[List[str]] = None,
         **kwargs
     ) -> Component:
-        """Create a capacitor component with type-safe subtype."""
+        """
+        Create a component from SPICE netlist data.
+        
+        Args:
+            name: Component name (e.g., "R1", "Q5")
+            spice_type: SPICE type letter (R, C, L, Q, etc.)
+            value: Component value if applicable
+            nodes: Node connections
+            **kwargs: Additional parameters
+        
+        Returns:
+            Component instance
+        """
+        # Map SPICE prefixes to ComponentType
+        spice_type_map = {
+            'R': ComponentType.RESISTOR,
+            'C': ComponentType.CAPACITOR,
+            'L': ComponentType.INDUCTOR,
+            'K': ComponentType.COUPLED_INDUCTOR,
+            'S': ComponentType.SWITCH,
+            'V': ComponentType.VOLTAGE_SOURCE,
+            'I': ComponentType.CURRENT_SOURCE,
+            'G': ComponentType.LINEAR_VCCS,
+            'E': ComponentType.LINEAR_VCVS,
+            'F': ComponentType.LINEAR_CCCS,
+            'H': ComponentType.LINEAR_CCVS,
+            'B': ComponentType.NON_LINEAR_DEPENDENT,
+            'T': ComponentType.LOSSLESS_TRANSMISSION,
+            'O': ComponentType.LOSSY_TRANSMISSION,
+            'U': ComponentType.UNIFORM_RC_LINE,
+            'D': ComponentType.JUNCTION_DIODE,
+            'Q': ComponentType.BJT,
+            'J': ComponentType.JFET,
+            'M': ComponentType.MOSFET,
+            'Z': ComponentType.MESFET,
+            'X': ComponentType.SUBCIRCUIT,
+        }
+        
+        component_type = spice_type_map.get(spice_type.upper(), ComponentType.UNKNOWN)
+        
+        # Determine unit based on component type
+        unit = None
+        if component_type == ComponentType.RESISTOR and value is not None:
+            unit = "Ω"
+        elif component_type == ComponentType.CAPACITOR and value is not None:
+            unit = "F"
+        elif component_type == ComponentType.INDUCTOR and value is not None:
+            unit = "H"
+        
         return Component(
             name=name,
-            type=ComponentType.CAPACITOR,
-            subtype=subtype or CapacitorSubtype.FIXED_PLASTIC_PAPER,
+            type=component_type,
             value=value,
-            unit="F" if value else None,
-            **kwargs
+            unit=unit,
+            nodes=nodes or [],
+            parameters=kwargs.get('parameters', {}),
+            subtype=kwargs.get('subtype'),  # Optional string
+            subcircuit=kwargs.get('subcircuit'),
+            subcircuit_description=kwargs.get('subcircuit_description'),
         )
     
     @staticmethod
-    def create_resistor(
-        name: str,
-        subtype: Optional[ResistorSubtype] = None,
-        value: Optional[float] = None,
-        **kwargs
-    ) -> Component:
-        """Create a resistor component with type-safe subtype."""
+    def create_resistor(name: str, value: float, **kwargs) -> Component:
+        """Create a resistor component."""
         return Component(
             name=name,
             type=ComponentType.RESISTOR,
-            subtype=subtype or ResistorSubtype.FIXED_LOW_DISSIPATION_FILM,
             value=value,
-            unit="Ω" if value else None,
+            unit="Ω",
             **kwargs
         )
     
     @staticmethod
-    def create_inductor(
-        name: str,
-        subtype: Optional[InductorSubtype] = None,
-        value: Optional[float] = None,
-        **kwargs
-    ) -> Component:
-        """Create an inductor component with type-safe subtype."""
+    def create_capacitor(name: str, value: float, **kwargs) -> Component:
+        """Create a capacitor component."""
+        return Component(
+            name=name,
+            type=ComponentType.CAPACITOR,
+            value=value,
+            unit="F",
+            **kwargs
+        )
+    
+    @staticmethod
+    def create_inductor(name: str, value: float, **kwargs) -> Component:
+        """Create an inductor component."""
         return Component(
             name=name,
             type=ComponentType.INDUCTOR,
-            subtype=subtype or InductorSubtype.STANDARD,
             value=value,
-            unit="H" if value else None,
+            unit="H",
             **kwargs
         )
     
     @staticmethod
-    def create_from_netlist(
-        name: str,
-        component_prefix: str,
-        value: Optional[float] = None,
-        **kwargs
-    ) -> Component:
-        """
-        Create a component based on netlist naming convention.
-        R* = Resistor, C* = Capacitor, L* = Inductor, Q* = Transistor, D* = Diode
-        """
-        # Map prefixes to factory methods
-        prefix_map = {
-            'R': ComponentFactory.create_resistor,
-            'C': ComponentFactory.create_capacitor,
-            'L': ComponentFactory.create_inductor,
-            'Q': lambda name, **kwargs: ComponentFactory.create_transistor(
-                name=name, 
-                transistor_type=ComponentType.BJT,  # Q prefix is typically BJT
-                **kwargs
-            ),
+    def create_transistor(name: str, transistor_type: str = "BJT", **kwargs) -> Component:
+        """Create a transistor component."""
+        type_map = {
+            "BJT": ComponentType.BJT,
+            "MOSFET": ComponentType.MOSFET,
+            "JFET": ComponentType.JFET,
+            "MESFET": ComponentType.MESFET,
         }
         
-        # Get the appropriate factory method
-        factory_method = prefix_map.get(component_prefix.upper())
-        
-        if factory_method:
-            return factory_method(name=name, value=value, **kwargs)
-        
-        # Unknown component type
         return Component(
             name=name,
-            type=ComponentType.UNKNOWN,
-            value=value,
+            type=type_map.get(transistor_type.upper(), ComponentType.BJT),
             **kwargs
         )
 
+
+# ============================================================================
+# Failure Mode (Universal)
+# ============================================================================
 
 @dataclass
 class FailureMode:
     """
     Represents a failure mode for a component.
-    Based on IEC 62380 failure mode distributions.
+    
+    Failure modes describe HOW a component can fail.
+    The distribution and data source vary by standard:
+    
+    - IEC 62380: Has predefined failure mode distributions per component type
+    - MIL-HDBK-217F: May use different categorization
+    - User-defined: Custom failure modes for special analysis
+    
+    The structure is universal, but the data comes from different sources.
+    
+    NOTE: No timestamps - failure modes are typically:
+    - Defined by standards (IEC 62380 predefined distributions)
+    - Generated during FMEDA analysis (tracked at project/FMEDA level)
+    - Failure mode creation time is not relevant - what matters is when
+      FMEDA analysis was run (tracked via Project.completed_at)
     """
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     component_id: str = ""
@@ -350,17 +436,17 @@ class FailureMode:
     # Failure mode definition
     mode: str = ""  # e.g., "Open circuit", "Short circuit", "Drift"
     distribution: float = 0.0  # Percentage (0-100)
-    description: Optional[str] = None  # Detailed description
+    description: Optional[str] = None
     
-    # AI-reasoned fields
+    # AI-reasoned fields (ISO 26262 FMEDA analysis)
     cause: Optional[str] = None  # Why this failure occurs
     effect: Optional[str] = None  # Effect on circuit operation
-    violates_safety_goal: bool = True  # Default conservative assumption
+    violates_safety_goal: bool = True  # Default conservative
     
     # Metadata
-    source: str = "IEC_62380"  # Data source
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    updated_at: datetime = field(default_factory=datetime.utcnow)
+    source: str = "user_defined"  # "IEC_62380", "MIL_HDBK_217F", "user_defined"
+    
+    # NO timestamps - not needed at failure mode level
     
     def validate(self) -> List[str]:
         """Validate failure mode data."""
@@ -375,27 +461,30 @@ class FailureMode:
         return errors
 
 
-# Helper function to get all valid subtypes for a component type
-def get_valid_subtypes(component_type: ComponentType) -> List[str]:
-    """
-    Get list of valid subtype strings for a given component type.
-    Useful for UI dropdowns and validation.
-    """
-    if component_type in SUBTYPE_REGISTRY:
-        subtype_class = SUBTYPE_REGISTRY[component_type]
-        return [subtype.value for subtype in subtype_class]
-    return []
+# ============================================================================
+# Helper Functions
+# ============================================================================
 
-
-# Helper function to parse subtype from string
-def parse_subtype(component_type: ComponentType, subtype_string: str) -> Optional[ComponentSubtype]:
+def get_component_type_display_name(component_type: ComponentType) -> str:
     """
-    Parse a subtype string into the appropriate enum value.
-    Returns None if invalid or not found.
+    Get human-readable display name for component type.
+    
+    Args:
+        component_type: ComponentType enum value
+    
+    Returns:
+        Display name (e.g., "Resistor", "BJT Transistor")
     """
-    if component_type in SUBTYPE_REGISTRY:
-        subtype_class = SUBTYPE_REGISTRY[component_type]
-        for subtype in subtype_class:
-            if subtype.value == subtype_string:
-                return subtype
-    return None
+    display_names = {
+        ComponentType.RESISTOR: "Resistor",
+        ComponentType.CAPACITOR: "Capacitor",
+        ComponentType.INDUCTOR: "Inductor",
+        ComponentType.BJT: "BJT Transistor",
+        ComponentType.MOSFET: "MOSFET",
+        ComponentType.JFET: "JFET",
+        ComponentType.MESFET: "MESFET",
+        ComponentType.JUNCTION_DIODE: "Diode",
+        ComponentType.SUBCIRCUIT: "Subcircuit",
+        ComponentType.UNKNOWN: "Unknown",
+    }
+    return display_names.get(component_type, component_type.value)

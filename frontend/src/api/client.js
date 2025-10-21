@@ -1,4 +1,7 @@
+// frontend/src/api/client.js
+
 import axios from 'axios';
+export { mil217fAPI } from './reliabilityStandards/mil217f';
 
 // Create axios instance with default config
 const api = axios.create({

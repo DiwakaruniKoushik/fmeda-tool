@@ -9,7 +9,7 @@ import pytest
 from unittest.mock import AsyncMock, patch
 
 from domain.services.fmeda_processor import FMEDAProcessor
-from infrastructure.database.connection import db_manager
+from infrastructure.database.common.connection import db_manager
 from infrastructure.database.models import SafetyMechanism, Project  # ADD Project HERE
 from fastapi.testclient import TestClient
 from main import app

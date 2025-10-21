@@ -1,4 +1,4 @@
-# backend/infrastructure/database/base.py
+# backend/infrastructure/database/common/base.py
 
 """
 SQLAlchemy declarative base for all models.

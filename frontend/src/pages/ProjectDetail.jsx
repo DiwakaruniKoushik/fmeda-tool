@@ -37,6 +37,8 @@ import ComponentConfiguration from '../components/Netlist/ComponentConfiguration
 import ProcessingPanel from '../components/Processing/ProcessingPanel';
 import FMEDAResultsTable from '../components/Results/FMEDAResultsTable';
 import MilHdbkSetup from '../components/ReliabilityStandards/MilHdbk/MilHdbkSetup';
+import Mil217fSetup from '../components/ReliabilityStandards/MilHdbk/Mil217fSetup';
+import Mil217fComponentConfig from '../components/ReliabilityStandards/MilHdbk/Mil217fComponentConfig';
 
 /**
  * Get the appropriate setup component for the project's reliability standard
@@ -214,15 +216,26 @@ function ProjectDetail() {
                 );
 
             case 'components':
+                // Check if MIL-HDBK-217F for enhanced component config
+                const isMil217f = project.reliability_standard === 'MIL_HDBK_217F';
+
                 return (
                     <div style={{ paddingTop: 'var(--mantine-spacing-md)' }}>
-                        <ComponentConfiguration
-                            projectId={projectId}
-                            project={project}
-                            components={components}
-                            netlistFilename={project?.netlist_filename}
-                            onRefresh={refresh}
-                        />
+                        {isMil217f ? (
+                            <Mil217fComponentConfig
+                                projectId={projectId}
+                                components={components}
+                                onRefresh={refresh}
+                            />
+                        ) : (
+                            <ComponentConfiguration
+                                projectId={projectId}
+                                project={project}
+                                components={components}
+                                netlistFilename={project?.netlist_filename}
+                                onRefresh={refresh}
+                            />
+                        )}
                     </div>
                 );
 

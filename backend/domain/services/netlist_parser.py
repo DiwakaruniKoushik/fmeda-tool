@@ -1,5 +1,15 @@
 # backend/domain/services/netlist_parser.py
 
+"""
+Netlist Parser Service
+
+Parses LTSpice .net files to extract components and circuit topology.
+Uses Spicelib library for SPICE parsing.
+
+UPDATED: No longer uses DEFAULT_SUBTYPES (removed in refactoring).
+Sets simple default subtype "standard" - proper subtype assigned during configuration.
+"""
+
 import re
 from typing import Dict, List, Optional, Any, Tuple
 from pathlib import Path
@@ -8,7 +18,7 @@ from dataclasses import dataclass, field
 import tempfile
 import spicelib as sl
 
-from domain.models.component import ComponentType, DEFAULT_SUBTYPES
+from domain.models.component import ComponentType  # Only ComponentType, no DEFAULT_SUBTYPES!
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +32,12 @@ class ParsedComponent:
     nodes: List[str] = field(default_factory=list)
     value: Optional[float] = None  # Component value (resistance, capacitance, etc.)
     unit: Optional[str] = None  # Unit (Ohms, Farads, etc.)
-    model: Optional[str] = None  # NEW: For subcircuits
+    model: Optional[str] = None  # For subcircuits
     is_subcircuit: bool = False
     is_unknown: bool = False
     needs_attention: bool = False
     needs_attention_reasons: List[str] = field(default_factory=list)
-    subtype: Optional[str] = None
+    subtype: Optional[str] = None  # Simple string, no enum
     description: Optional[str] = None
 
 
@@ -73,8 +83,8 @@ class ParsedNetlist:
 
 class NetlistParser:
     """
-    Parser for LTSpice .net files using Spicelib
-    Extracts components, their types, values, and node connections
+    Parser for LTSpice .net files using Spicelib.
+    Extracts components, their types, values, and node connections.
     """
     
     # SPICE component type mapping based on first character
@@ -84,7 +94,6 @@ class NetlistParser:
         "L": "inductor",
         "K": "coupled_inductor",
         "S": "switch",
-        "W": "switch",
         "V": "voltage_source",
         "I": "current_source",
         "G": "linear_voltage_controlled_current_source",
@@ -100,10 +109,10 @@ class NetlistParser:
         "J": "junction_field_effect_transistor",
         "M": "mosfet",
         "Z": "mesfet",
-        "X": "subcircuit"
+        "X": "subcircuit",
     }
     
-    # Map to our domain ComponentType enum
+    # Mapping of SPICE types to our ComponentType enum
     COMPONENT_TYPE_MAPPING = {
         "resistor": ComponentType.RESISTOR,
         "capacitor": ComponentType.CAPACITOR,
@@ -125,10 +134,10 @@ class NetlistParser:
         "junction_field_effect_transistor": ComponentType.JFET,
         "mosfet": ComponentType.MOSFET,
         "mesfet": ComponentType.MESFET,
-        "subcircuit": ComponentType.SUBCIRCUIT
+        "subcircuit": ComponentType.SUBCIRCUIT,
     }
     
-    # Unit mapping based on component type
+    # Unit mapping for common component types
     UNIT_MAPPING = {
         "resistor": "Ω",
         "capacitor": "F",
@@ -194,7 +203,7 @@ class NetlistParser:
                     model=model,
                     is_subcircuit=(first_char == 'X'),
                     is_unknown=(spice_type == "unknown"),
-                    subtype=None,
+                    subtype=None,  # Will be set below
                     description=None
                 )
                 
@@ -202,14 +211,17 @@ class NetlistParser:
                 if spice_type in self.COMPONENT_TYPE_MAPPING:
                     parsed_comp.component_type = self.COMPONENT_TYPE_MAPPING[spice_type]
                     
-                    # Apply default subtype if available
-                    if parsed_comp.component_type in DEFAULT_SUBTYPES:
-                        default_subtype = DEFAULT_SUBTYPES[parsed_comp.component_type]
-                        # Store the string value of the subtype
-                        parsed_comp.subtype = default_subtype.value
-                    else:
-                        parsed_comp.subtype = "standard"
-                    logger.debug(f"Applied default subtype '{parsed_comp.subtype}' to {comp_name}")
+                    # ================================================================
+                    # UPDATED: Simple default subtype assignment
+                    # ================================================================
+                    # No more DEFAULT_SUBTYPES dictionary!
+                    # Just use a simple default string.
+                    # Proper subtype will be assigned during component configuration
+                    # when user selects MIL-217F style or IEC 62380 category.
+                    
+                    parsed_comp.subtype = "standard"  # Simple default for all types
+                    
+                    logger.debug(f"Set default subtype 'standard' for {comp_name}")
                 
                 components[comp_name] = parsed_comp
                 
@@ -303,112 +315,111 @@ class NetlistParser:
             match = re.search(r'\s+x(\d+)(?:\s|$)', line, re.IGNORECASE)
             
             if match:
-                multiplier = int(match.group(1))
-                # Remove the x<n> from the line
-                base_line = re.sub(r'\s+x\d+(?=\s|$)', '', line, flags=re.IGNORECASE)
+                count = int(match.group(1))
+                base_line = line[:match.start()].strip()
                 
-                # Extract component name (first non-whitespace token)
-                tokens = base_line.split()
-                if tokens:
-                    component_name = tokens[0]
-                    rest_of_line = ' '.join(tokens[1:])
+                # Extract component name from line
+                parts = base_line.split()
+                if len(parts) < 1:
+                    expanded_lines.append(line)
+                    continue
+                
+                component_name = parts[0]
+                
+                # Generate expanded components
+                for i in range(1, count + 1):
+                    new_name = f"{component_name}_{i}"
+                    expanded_line = base_line.replace(component_name, new_name, 1)
+                    expanded_lines.append(expanded_line)
                     
-                    # Create individual instances
-                    for i in range(1, multiplier + 1):
-                        new_component_name = f"{component_name}_{i}"
-                        new_line = f"{new_component_name} {rest_of_line}"
-                        expanded_lines.append(new_line)
-                        
-                    logger.debug(f"Expanded {component_name} x{multiplier} into {multiplier} components")
+                logger.info(f"Expanded {component_name} x{count} → {component_name}_1 through {component_name}_{count}")
             else:
                 expanded_lines.append(line)
         
         return '\n'.join(expanded_lines)
     
-    def _build_node_dependencies_spicelib(self, netlist: sl.SpiceEditor) -> Dict[str, Dict[str, int]]:
+    def _build_node_dependencies_spicelib(
+        self,
+        netlist: sl.SpiceEditor
+    ) -> Dict[str, Dict[str, int]]:
         """
-        Build node-to-component dependency dictionary using Spicelib
-        Shows which components connect to each node and how many connections
+        Build node-component dependency mapping using Spicelib data
         
-        Args:
-            netlist: Spicelib SpiceEditor object
-            
         Returns:
-            Dictionary of node → {component_name → connection_count}
+            Dict mapping node names to components connected to them
+            Example: {"node1": {"R1": 2, "C1": 1}, ...}
         """
-        # Initialize the node-component dependency dictionary
         node_dependencies = {}
         
-        # Get all nodes using Spicelib
-        try:
-            all_nodes = netlist.get_all_nodes()
+        # Get all components
+        component_names = netlist.get_components()
+        
+        for comp_name in component_names:
+            # Get nodes for this component
+            comp_nodes = netlist.get_component_nodes(comp_name)
             
-            for node in all_nodes:
-                # Get components connected to this node
-                connected_components = netlist.get_components_at_node(node)
-                
-                if connected_components:
+            # Convert to list if needed
+            if isinstance(comp_nodes, (set, tuple)):
+                comp_nodes = list(comp_nodes)
+            
+            # Add this component to each node's dependency list
+            for node in comp_nodes:
+                if node not in node_dependencies:
                     node_dependencies[node] = {}
-                    
-                    for comp in connected_components:
-                        # Count how many times this component connects to this node
-                        comp_nodes = netlist.get_component_nodes(comp)
-                        count = list(comp_nodes).count(node) if isinstance(comp_nodes, (list, tuple, set)) else 0
-                        node_dependencies[node][comp] = count if count > 0 else 1
-                        
-        except Exception as e:
-            logger.warning(f"Could not build complete node dependencies: {e}")
-            
+                
+                if comp_name not in node_dependencies[node]:
+                    node_dependencies[node][comp_name] = 0
+                
+                node_dependencies[node][comp_name] += 1
+        
         return node_dependencies
     
     def _validate_components(self, components: Dict[str, ParsedComponent]) -> None:
         """
-        Validate all components and mark those needing attention
-        Updates the needs_attention and needs_attention_reasons fields in place
+        Mark components that need attention.
         
-        Args:
-            components: Dictionary of component name → ParsedComponent
+        Updates components in-place with needs_attention flag and reasons.
         """
-        for comp_name, comp in components.items():
+        for comp in components.values():
             reasons = []
             
             # Subcircuits need descriptions
-            if comp.is_subcircuit and not comp.description:
-                reasons.append("Subcircuit needs description")
+            if comp.is_subcircuit:
+                if not comp.description:
+                    reasons.append("Subcircuit needs description of its function")
+                if not comp.model:
+                    reasons.append("Subcircuit model name not detected")
             
-            # Unknown types need classification
+            # Unknown components need attention
             if comp.is_unknown:
-                reasons.append("Unknown component type needs classification")
+                reasons.append("Component type not recognized")
             
-            # Components with no nodes are suspicious
-            if not comp.nodes:
-                reasons.append("No nodes detected")
+            # Components without values (except subcircuits and sources)
+            if (not comp.is_subcircuit and 
+                not comp.is_unknown and 
+                comp.value is None and
+                comp.type not in ['voltage_source', 'current_source']):
+                reasons.append("Component value not specified in netlist")
             
             # Update component
-            comp.needs_attention = len(reasons) > 0
-            comp.needs_attention_reasons = reasons
+            if reasons:
+                comp.needs_attention = True
+                comp.needs_attention_reasons = reasons
     
     def _generate_warnings(self, components: Dict[str, ParsedComponent]) -> List[str]:
-        """
-        Generate parsing warnings based on component analysis
-        
-        Args:
-            components: Dictionary of component name → ParsedComponent
-            
-        Returns:
-            List of warning messages
-        """
+        """Generate parsing warnings for user feedback"""
         warnings = []
         
-        # Check for unknown types
+        # Count unknown components
         unknown_count = sum(1 for c in components.values() if c.is_unknown)
         if unknown_count > 0:
-            warnings.append(f"Found {unknown_count} components with unknown types that require classification")
+            warnings.append(f"{unknown_count} components have unknown types")
         
-        # Check for subcircuits
-        subcircuit_count = sum(1 for c in components.values() if c.is_subcircuit)
-        if subcircuit_count > 0:
-            warnings.append(f"Found {subcircuit_count} subcircuits that require descriptions")
+        # Check for subcircuits needing descriptions
+        subcircuits_no_desc = [c.name for c in components.values() 
+                              if c.is_subcircuit and not c.description]
+        if subcircuits_no_desc:
+            warnings.append(f"{len(subcircuits_no_desc)} subcircuits require descriptions")
         
         # Check for components with no nodes
         no_node_components = [c.name for c in components.values() if not c.nodes]
@@ -425,7 +436,7 @@ class NetlistParser:
         auto_subtype_count = sum(1 for c in components.values() 
                                 if c.subtype and not c.is_subcircuit and not c.is_unknown)
         if auto_subtype_count > 0:
-            logger.info(f"Automatically assigned default subtypes to {auto_subtype_count} components")
+            logger.info(f"Automatically assigned default subtype 'standard' to {auto_subtype_count} components")
         
         return warnings
 

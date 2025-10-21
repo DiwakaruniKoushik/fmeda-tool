@@ -1,12 +1,19 @@
-# backend/tests/conftest.py
 """
 Pytest configuration and shared fixtures for tier testing.
 """
+import sys
+import os
+
+# Add backend directory to Python path
+backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if backend_dir not in sys.path:
+    sys.path.insert(0, backend_dir)
+
 import pytest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from infrastructure.database.connection import db_manager
+from infrastructure.database.common.connection import db_manager
 from infrastructure.database.models import (
     Project, Component, SafetyGoal, SafetyMechanism, SystemConfig
 )
@@ -258,7 +265,7 @@ def test_project_tier3():
         db.delete(project)
         db.commit()
 
-@pytest.fixture(autouse=True, scope="function")
+@pytest.fixture(scope="function")
 def reset_system_config():
     """
     Reset SystemConfig before each test to ensure isolation.

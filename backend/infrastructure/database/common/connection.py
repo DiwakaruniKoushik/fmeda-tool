@@ -1,3 +1,5 @@
+# backend/infrastructure/database/common/connection.py
+
 """
 Database connection management using SQLAlchemy.
 Handles connection pooling and session management.

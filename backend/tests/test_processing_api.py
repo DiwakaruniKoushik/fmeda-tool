@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from main import app
-from infrastructure.database.connection import db_manager
+from infrastructure.database.common.connection import db_manager
 from infrastructure.database.models import (
     Project, Component, SafetyGoal, SafetyMechanism
 )

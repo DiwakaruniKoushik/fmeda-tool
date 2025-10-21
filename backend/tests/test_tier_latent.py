@@ -10,7 +10,7 @@ from datetime import datetime
 
 from domain.services.fmeda_processor import FMEDAProcessor
 from domain.services.prompt_builder import FMEDAPromptBuilder
-from infrastructure.database.connection import db_manager
+from infrastructure.database.common.connection import db_manager
 from infrastructure.database.models import SystemConfig
 from fastapi.testclient import TestClient
 from main import app

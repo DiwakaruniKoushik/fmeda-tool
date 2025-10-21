@@ -1,28 +1,44 @@
 # backend/infrastructure/database/models.py
-# Updated Component model with nodes and failure_modes
 
 """
 SQLAlchemy ORM models for PostgreSQL database.
-Maps domain models to database tables.
+
+This file contains UNIVERSAL models used across ALL reliability standards:
+- Layer 1: Circuit data (Project, Component)
+- Layer 3: FMEDA results (FMEDARow, SafetyGoal, SafetyMechanism)
+- System: Configuration
+
+ARCHITECTURE PRINCIPLES:
+1. Component model is 100% standard-agnostic
+2. Standard-specific data lives in MongoDB
+3. Timestamps only at Project level
+4. fit_rate is single source of truth in PostgreSQL
+5. Component grouping via type/subtype filtering, not foreign keys
+
+NO standard-specific PostgreSQL models - all standard-specific data in MongoDB!
 """
+
 from sqlalchemy import (
     Column, String, Float, Boolean, JSON, Text,
-    ForeignKey, DateTime, Integer, Numeric, Enum as SQLEnum,
+    ForeignKey, DateTime, Integer, Enum as SQLEnum,
     UniqueConstraint, Index
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship, declarative_base
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-
 import uuid
 
-# Import Base from the new base.py file
-from infrastructure.database.base import Base
+# Import Base from common
+from infrastructure.database.common.base import Base
 
-# Import the updated ComponentType enum with all SPICE types
+# Import ComponentType enum
 from domain.models.component import ComponentType
 
-# Add new SystemConfig table (add this class to the file)
+
+# ============================================================================
+# System Configuration
+# ============================================================================
+
 class SystemConfig(Base):
     """
     System configuration for tier progression tracking.
@@ -31,193 +47,256 @@ class SystemConfig(Base):
     __tablename__ = "system_config"
     
     id = Column(Integer, primary_key=True, default=1)  # Always 1
-    highest_tier_enabled = Column(String(20), nullable=False, default="core")  # "core", "residual", "latent"
-    residual_enabled_at = Column(DateTime, nullable=True)  # When Tier 2 was enabled
-    latent_enabled_at = Column(DateTime, nullable=True)   # When Tier 3 was enabled
+    highest_tier_enabled = Column(String(20), nullable=False, default="core")
+    residual_enabled_at = Column(DateTime, nullable=True)
+    latent_enabled_at = Column(DateTime, nullable=True)
     
     __table_args__ = (
-        # Ensure only one row exists
         Index('idx_system_config_singleton', 'id', unique=True),
     )
 
 
+# ============================================================================
+# Layer 1: Universal Circuit Description (Standard-Agnostic)
+# ============================================================================
+
 class Project(Base):
-    """FMEDA analysis project."""
+    """
+    Universal FMEDA project model.
+    
+    Works with ANY reliability standard (MIL-217F, IEC 62380, Siemens, etc.)
+    Standard-specific configuration is stored in MongoDB, not here.
+    
+    This model ONLY contains fields that are universal across all standards.
+    """
     __tablename__ = "projects"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    
+    # ========================================================================
+    # Universal Project Information
+    # ========================================================================
+    
     name = Column(String(255), nullable=False)
     description = Column(Text)
     
-    # Configuration
-    reliability_standard = Column(String(50), default="IEC_62380")
-    safety_standard = Column(String(50), default="ISO_26262")
-    mission_profile_id = Column(UUID(as_uuid=True), ForeignKey("mission_profiles.id"))
-
-    component_families = relationship(
-        "ComponentFamily", 
+    # Which reliability standard to use (THIS IS THE ONLY STANDARD REFERENCE!)
+    reliability_standard = Column(
+        String(50), 
+        nullable=False,
+        default="MIL_HDBK_217F"
+    )  # "MIL_HDBK_217F", "IEC_62380", "SIEMENS_SN29500", etc.
+    
+    # ========================================================================
+    # Netlist Data (Universal - all standards need circuit description)
+    # ========================================================================
+    
+    netlist_filename = Column(String(255), nullable=True)
+    subcircuits = Column(JSON, default=dict)  # {subcircuit_name: description}
+    node_dependencies = Column(JSON, default=dict)  # Parsed node-component mapping
+    
+    # ========================================================================
+    # Processing State (Universal - all projects have processing lifecycle)
+    # ========================================================================
+    
+    status = Column(String(50), default="created")
+    # Status values: "created", "netlist_parsed", "components_configured", 
+    #                "processing", "completed", "error"
+    
+    progress = Column(Integer, default=0)  # 0-100
+    current_step = Column(String(255))  # Human-readable current step
+    
+    # ========================================================================
+    # Safety Analysis Configuration (Universal - ISO 26262 applies to all)
+    # ========================================================================
+    
+    # AI field configuration - which fields AI should populate
+    # This is universal because ISO 26262 FMEDA structure is same regardless of reliability standard
+    ai_enabled_fields = Column(JSON, default=None, nullable=True)
+    # Example: {
+    #   "failure_cause": true,
+    #   "effect_of_failure": true,
+    #   "safety_mechanism_analysis": true,  # Tier 2+
+    #   "latent_failure_cause": true,  # Tier 3+
+    # }
+    
+    # ========================================================================
+    # Calculated Metrics (Universal - all standards calculate FIT)
+    # ========================================================================
+    
+    total_fit = Column(Float)  # Sum of all component FIT rates
+    single_point_fit = Column(Float)  # FIT for single-point faults
+    latent_fit = Column(Float)  # FIT for latent faults
+    
+    # ========================================================================
+    # User & Organization (Universal)
+    # ========================================================================
+    
+    created_by = Column(String(255))  # User email or ID
+    organization = Column(String(255))  # Company/organization name
+    
+    # ========================================================================
+    # Timestamps (Universal - ONLY at Project level)
+    # ========================================================================
+    
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, onupdate=func.now())
+    completed_at = Column(DateTime)  # When FMEDA processing completed
+    
+    # ========================================================================
+    # Relationships (Universal)
+    # ========================================================================
+    
+    components = relationship(
+        "Component", 
         back_populates="project", 
         cascade="all, delete-orphan"
     )
-
-    # MIL-HDBK-217F project-level settings
-    mil217f_enabled = Column(Boolean, default=False)
-    mil217f_ambient_temp = Column(Numeric(5, 2), default=25.0)  # Default 25°C
-    mil217f_environment = Column(String(10), default='GB')  # Default: Ground, Benign
+    fmeda_rows = relationship(
+        "FMEDARow", 
+        back_populates="project", 
+        cascade="all, delete-orphan"
+    )
+    safety_mechanisms = relationship(
+        "SafetyMechanism", 
+        back_populates="project", 
+        cascade="all, delete-orphan"
+    )
+    safety_goals = relationship(
+        "SafetyGoal", 
+        back_populates="project", 
+        cascade="all, delete-orphan"
+    )
     
-    # NEW: Store original netlist filename
-    netlist_filename = Column(String(255), nullable=True)  # ADD THIS LINE
+    # ========================================================================
+    # Indexes
+    # ========================================================================
     
-    # Per-project AI field configuration (JSON)
-    ai_enabled_fields = Column(JSON, default=None, nullable=True)
-    
-    # Subcircuit definitions (JSON)
-    subcircuits = Column(JSON, default=dict)  # {name: description}
-    
-    # Processing state
-    status = Column(String(50), default="created")
-    progress = Column(Integer, default=0)
-    current_step = Column(String(255))
-    
-    # Metrics
-    total_fit = Column(Float)
-    single_point_fit = Column(Float)
-    latent_fit = Column(Float)
-    
-    # User information
-    created_by = Column(String(255))
-    organization = Column(String(255))
-    
-    # Timestamps (only at project level)
-    created_at = Column(DateTime, server_default=func.now())
-    updated_at = Column(DateTime, onupdate=func.now())
-    completed_at = Column(DateTime)
-    
-    # Node dependencies (store the parsed netlist node-component mapping)
-    node_dependencies = Column(JSON, default=dict)
-    
-    # Relationships
-    components = relationship("Component", back_populates="project", cascade="all, delete-orphan")
-    fmeda_rows = relationship("FMEDARow", back_populates="project", cascade="all, delete-orphan")
-    safety_mechanisms = relationship("SafetyMechanism", back_populates="project", cascade="all, delete-orphan")
-    safety_goals = relationship("SafetyGoal", back_populates="project", cascade="all, delete-orphan")
-    mission_profile = relationship("MissionProfile", back_populates="projects")
-    
-    # Indexes for common queries
     __table_args__ = (
         Index('idx_project_status', 'status'),
         Index('idx_project_created_by', 'created_by'),
+        Index('idx_project_reliability_standard', 'reliability_standard'),
     )
+    
+    # ========================================================================
+    # Helper Methods
+    # ========================================================================
+    
+    def get_reliability_standard_name(self) -> str:
+        """Get human-readable name of reliability standard"""
+        standards_map = {
+            "MIL_HDBK_217F": "MIL-HDBK-217F",
+            "IEC_62380": "IEC 62380",
+            "SIEMENS_SN29500": "Siemens SN 29500"
+        }
+        return standards_map.get(self.reliability_standard, self.reliability_standard)
+    
+    def is_mil217f(self) -> bool:
+        """Check if project uses MIL-HDBK-217F"""
+        return self.reliability_standard == "MIL_HDBK_217F"
+    
+    def is_iec62380(self) -> bool:
+        """Check if project uses IEC 62380"""
+        return self.reliability_standard == "IEC_62380"
 
 
 class Component(Base):
-    """Electronic component from netlist."""
+    """
+    Universal electronic component model.
+    
+    This model is 100% STANDARD-AGNOSTIC. It contains ONLY:
+    - Circuit topology (name, type, value, nodes)
+    - Final reliability result (fit_rate)
+    - User organization (subcircuit grouping)
+    - Validation status
+    
+    Component Grouping:
+    Use SQLAlchemy filtering instead of foreign keys:
+    - By type: Component.type == ComponentType.RESISTOR
+    - By subtype: Component.subtype == "RC_RCR"  
+    - By pattern: Component.name.like('R%')
+    
+    Standard-specific data lives in MongoDB:
+    - MIL-217F: mil217f_component_calculations
+    - IEC 62380: iec62380_component_calculations (future)
+    """
     __tablename__ = "components"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     
-    # Component identification
-    name = Column(String(100), nullable=False)  # R1, C1, etc.
+    # ========================================================================
+    # Component Identification (Universal)
+    # ========================================================================
+    
+    name = Column(String(100), nullable=False)  # R1, C1, Q1, etc.
     type = Column(SQLEnum(ComponentType), nullable=False)
-    subtype = Column(String(100))  # Store as string for flexibility
-    subcircuit = Column(String(255))  # Name of subcircuit if applicable
-    subcircuit_description = Column(Text)  # Description of subcircuit
-    model = Column(String(255))  # NEW: For subcircuits - model name
+    subtype = Column(String(100))  # Simple string, meaning varies by standard
     
-    # Electrical properties
-    value = Column(Float)
-    unit = Column(String(20))
-    parameters = Column(JSON, default=dict)
+    # ========================================================================
+    # Circuit Topology (Universal)
+    # ========================================================================
     
-    # Node connections - CHANGED from connections to nodes
-    nodes = Column(JSON, default=list)  # List of node names this component connects to
+    value = Column(Float)  # Component value (Ω, F, H)
+    unit = Column(String(20))  # Unit of the value
+    parameters = Column(JSON, default=dict)  # SPICE parameters
+    nodes = Column(JSON, default=list)  # Node connections
     
-    # Reliability data
-    fit_rate = Column(Float)
-    delta_tj = Column(Float)  # Junction temperature rise (for transistors)
+    # ========================================================================
+    # User Organization (Universal)
+    # ========================================================================
     
-    # Failure modes - ADDED as JSON field for MVP
-    failure_modes = Column(JSON, default=dict)  # {failure_mode: distribution_percentage}
+    subcircuit = Column(String(255))  # User-defined functional grouping
+    subcircuit_description = Column(Text)  # Role in subcircuit
+    model = Column(String(255))  # For SPICE subcircuits (X components)
     
-    # Validation
-    needs_attention = Column(Boolean, default=False)
-    validation_errors = Column(JSON, default=list)
+    # ========================================================================
+    # Reliability Result (Universal - SINGLE SOURCE OF TRUTH)
+    # ========================================================================
     
-    # Component family membership (for batch operations)
-    family_id = Column(
-        UUID(as_uuid=True), 
-        ForeignKey("component_families.id"),
-        nullable=True
-    )
-
-    # MIL-HDBK-217F component-level data
-    mil217f_subtype_override_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("mil217f_component_definitions.id"),
-        nullable=True
-    )
-    mil217f_operating_power = Column(Numeric(10, 6), nullable=True)  # Watts
-    mil217f_operating_voltage = Column(Numeric(10, 6), nullable=True)  # Volts
-    mil217f_junction_temp = Column(Numeric(5, 2), nullable=True)  # °C - For transistors
-    mil217f_hotspot_temp = Column(Numeric(5, 2), nullable=True)  # °C - For inductors
-    mil217f_manual_fit = Column(Numeric(15, 6), nullable=True)  # User override FIT
-    mil217f_calculated_fit = Column(Numeric(15, 6), nullable=True)  # System calculated FIT
-    mil217f_calculation_timestamp = Column(DateTime, nullable=True)
+    fit_rate = Column(Float)  # Final FIT rate
     
-    # No timestamps at component level
+    # ========================================================================
+    # Validation Status (Universal)
+    # ========================================================================
     
+    needs_attention = Column(Boolean, default=False)  # Requires user input
+    validation_errors = Column(JSON, default=list)  # List of error messages
+    
+    # ========================================================================
     # Relationships
+    # ========================================================================
+    
     project = relationship("Project", back_populates="components")
     
-    family = relationship("ComponentFamily", back_populates="components")
-    mil217f_subtype_override = relationship("MIL217FComponentDefinition")
+    # ========================================================================
+    # Indexes
+    # ========================================================================
     
-    # Unique constraint on project + name
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
+        Index('idx_component_project', 'project_id'),
         Index('idx_component_type', 'type'),
+        Index('idx_component_subtype', 'subtype'),  # For filtering by subtype
         Index('idx_component_needs_attention', 'needs_attention'),
-        Index('idx_component_family', 'family_id')
     )
 
 
-class ComponentFailureMode(Base):
-    """DEPRECATED - Keeping for future use when we move away from JSON storage.
-    Currently failure modes are stored as JSON in Component.failure_modes field."""
-    __tablename__ = "component_failure_modes"
-    
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    component_id = Column(UUID(as_uuid=True), ForeignKey("components.id"), nullable=False)
-    
-    # Failure mode data
-    mode = Column(String(255), nullable=False)
-    distribution = Column(Float, nullable=False)  # Percentage 0-100
-    description = Column(Text)
-    
-    # AI-reasoned fields
-    cause = Column(Text)
-    effect = Column(Text)
-    violates_safety_goal = Column(Boolean, default=True)
-    
-    # Source
-    source = Column(String(50), default="IEC_62380")
-    
-    # No timestamps
-    
-    __table_args__ = (
-        UniqueConstraint('component_id', 'mode'),
-    )
-
+# ============================================================================
+# Layer 3: Safety Analysis (ISO 26262 - Universal)
+# ============================================================================
 
 class SafetyMechanism(Base):
-    """Project-specific safety mechanisms."""
+    """
+    Safety mechanism for detecting/mitigating failures.
+    
+    ISO 26262 concept - universal across all reliability standards.
+    """
     __tablename__ = "safety_mechanisms"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     
-    # Safety mechanism fields
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     
@@ -226,11 +305,16 @@ class SafetyMechanism(Base):
     
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
+        Index('idx_safety_mechanism_project', 'project_id'),
     )
 
 
 class SafetyGoal(Base):
-    """Safety goals for the project."""
+    """
+    Safety goal for the system.
+    
+    ISO 26262 concept - universal across all reliability standards.
+    """
     __tablename__ = "safety_goals"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -239,21 +323,21 @@ class SafetyGoal(Base):
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     
-    # Removed: asil_level, critical_components, critical_subcircuits
-    # AI will determine criticality from descriptions
-    
-    # No timestamps
-    
     # Relationships
     project = relationship("Project", back_populates="safety_goals")
     
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
+        Index('idx_safety_goal_project', 'project_id'),
     )
 
 
 class FMEDARow(Base):
-    """Individual FMEDA analysis results."""
+    """
+    Individual FMEDA analysis result.
+    
+    ISO 26262 FMEDA table - universal structure regardless of reliability standard.
+    """
     __tablename__ = "fmeda_rows"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -261,17 +345,26 @@ class FMEDARow(Base):
     component_id = Column(UUID(as_uuid=True), ForeignKey("components.id"), nullable=False)
     safety_goal_id = Column(UUID(as_uuid=True), ForeignKey("safety_goals.id"), nullable=False)
     
-    # Component information (duplicated for query performance)
+    # ========================================================================
+    # Component Information (Duplicated for Performance)
+    # ========================================================================
+    
     component_name = Column(String(100), nullable=False)
     component_type = Column(String(50), nullable=False)
     component_subtype = Column(String(100))
     
-    # Failure rate data
+    # ========================================================================
+    # Failure Rate Data
+    # ========================================================================
+    
     failure_rate_fit = Column(Float, nullable=False)
     failure_mode = Column(String(255), nullable=False)
     failure_mode_distribution = Column(Float, nullable=False)
     
-    # Single-point fault analysis
+    # ========================================================================
+    # Single-Point Fault Analysis (ISO 26262)
+    # ========================================================================
+    
     failure_cause = Column(Text, nullable=False)
     violates_safety_goal = Column(Boolean, default=True, nullable=False)
     effect_of_failure = Column(Text, nullable=False)
@@ -279,30 +372,43 @@ class FMEDARow(Base):
     failure_mode_coverage = Column(String(20), default="None", nullable=False)
     residual_fit = Column(Float, default=0.0, nullable=False)
     
-    # Latent fault analysis
+    # ========================================================================
+    # Latent Fault Analysis (ISO 26262)
+    # ========================================================================
+    
     latent_fault_possible = Column(Boolean, default=True, nullable=False)
     latent_failure_cause = Column(Text, nullable=True)
     latent_safety_mechanism_id = Column(UUID(as_uuid=True), ForeignKey("safety_mechanisms.id"), nullable=True)
     latent_coverage = Column(String(20), default="None", nullable=False)
     latent_fit = Column(Float, default=0.0, nullable=False)
     
-    # Additional columns
+    # ========================================================================
+    # Additional Data
+    # ========================================================================
+    
     custom_columns = Column(JSON, default=dict)
     
+    # ========================================================================
     # Relationships
+    # ========================================================================
+    
     project = relationship("Project", back_populates="fmeda_rows")
     component = relationship("Component")
     safety_goal = relationship("SafetyGoal")
     safety_mechanism = relationship(
-        "SafetyMechanism", 
+        "SafetyMechanism",
         foreign_keys=[safety_mechanism_id],
         backref="primary_fmeda_rows"
     )
     latent_safety_mechanism = relationship(
-        "SafetyMechanism", 
+        "SafetyMechanism",
         foreign_keys=[latent_safety_mechanism_id],
         backref="latent_fmeda_rows"
     )
+    
+    # ========================================================================
+    # Indexes
+    # ========================================================================
     
     __table_args__ = (
         Index('idx_fmeda_project', 'project_id'),
@@ -311,67 +417,21 @@ class FMEDARow(Base):
     )
 
 
-class MissionProfile(Base):
-    """Mission profiles for reliability calculations."""
-    __tablename__ = "mission_profiles"
-    
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name = Column(String(255), nullable=False, unique=True)
-    description = Column(Text)
-    category = Column(String(50), default="automotive")  # automotive, custom, etc.
-    
-    # Mission phases (stored as JSON)
-    phases = Column(JSON, nullable=False)
-    
-    # Removed: lifetime_years, operating_hours_per_year, reference
-    
-    # Standard compliance
-    standard = Column(String(50), default="IEC_62380")
-    
-    # Flag to distinguish predefined vs user-created
-    is_custom = Column(Boolean, default=False)
-    
-    # Removed: created_by, created_at, updated_at
-    
-    # Relationships
-    projects = relationship("Project", back_populates="mission_profile")
+# ============================================================================
+# Exports
+# ============================================================================
 
-
-class IEC62380Parameters(Base):
-    """IEC 62380 standard parameters for FIT calculations."""
-    __tablename__ = "iec_parameters"
+__all__ = [
+    # System
+    'Base',
+    'SystemConfig',
     
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    component_type = Column(String(50), nullable=False)
-    component_subtype = Column(String(100), nullable=False)
-    parameter_name = Column(String(100), nullable=False)
-    parameter_value = Column(JSON, nullable=False)  # Can store formulas or values
-    description = Column(Text)
-    unit = Column(String(50))
+    # Layer 1: Circuit Data (Universal)
+    'Project',
+    'Component',
     
-    # No timestamps
-    
-    __table_args__ = (
-        UniqueConstraint('component_type', 'component_subtype', 'parameter_name'),
-        Index('idx_iec_component', 'component_type', 'component_subtype'),
-    )
-
-
-class FailureModeLibrary(Base):
-    """Library of failure modes and distributions from IEC 62380."""
-    __tablename__ = "failure_mode_library"
-    
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    component_type = Column(String(50), nullable=False)
-    component_subtype = Column(String(100))
-    failure_mode = Column(String(255), nullable=False)
-    distribution_percentage = Column(Float, nullable=False)
-    description = Column(Text)
-    source = Column(String(50), default="IEC_62380")
-    
-    # No timestamps
-    
-    __table_args__ = (
-        UniqueConstraint('component_type', 'component_subtype', 'failure_mode'),
-        Index('idx_failure_mode_component', 'component_type', 'component_subtype'),
-    )
+    # Layer 3: FMEDA Analysis (ISO 26262 - Universal)
+    'SafetyMechanism',
+    'SafetyGoal',
+    'FMEDARow',
+]

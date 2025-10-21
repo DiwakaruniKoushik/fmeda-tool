@@ -11,7 +11,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Depends, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
-from infrastructure.database.connection import get_db
+from infrastructure.database.common.connection import get_db
 from infrastructure.database.models import (
     Project, Component, SafetyGoal, SafetyMechanism,
     FMEDARow as DBFMEDARow
@@ -29,7 +29,7 @@ from api.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/projects", tags=["processing"])
+router = APIRouter()
 
 # Track active processing tasks
 active_processing: Dict[str, asyncio.Task] = {}

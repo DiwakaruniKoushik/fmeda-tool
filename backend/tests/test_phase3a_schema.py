@@ -10,7 +10,7 @@ from infrastructure.database.models import (
     Project, Component, SafetyGoal, SafetyMechanism, FMEDARow
 )
 from domain.models.component import ComponentType
-from infrastructure.database.connection import db_manager
+from infrastructure.database.common.connection import db_manager
 
 
 @pytest.fixture
