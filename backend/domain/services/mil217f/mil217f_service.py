@@ -56,7 +56,7 @@ class MIL217FService:
         """
         self.pg = pg_session
         self.mongo = mongo_db
-        self.config_service = ProjectConfigService(pg_session, mongo_db)  # NEW!
+        self.config_service = ProjectConfigService(pg_session, mongo_db)
     
     async def get_available_styles(
         self, 
@@ -66,13 +66,13 @@ class MIL217FService:
         Get available MIL-217F styles, optionally filtered by component type.
         
         Args:
-            component_type: Optional filter (e.g., "Resistor")
+            component_type: Optional filter (e.g., "resistor")
         
         Returns:
             List of style metadata (for UI dropdown)
         
         Example:
-            >>> styles = await service.get_available_styles("Resistor")
+            >>> styles = await service.get_available_styles("resistor")
             [
                 {
                     "style_code": "RC_RCR",
@@ -143,9 +143,11 @@ class MIL217FService:
         2. Gets project-level defaults
         3. Fetches style metadata from MongoDB
         4. Merges user inputs with defaults
-        5. Calculates FIT using SymPyCalculator
-        6. Saves to MongoDB
-        7. Syncs fit_rate to PostgreSQL
+        5. Resolves "MIL-SPEC" to actual MIL-* quality grade
+        6. Maps API field names to formula variable names
+        7. Calculates FIT using SymPyCalculator
+        8. Saves to MongoDB
+        9. Syncs fit_rate to PostgreSQL
         
         Args:
             component_id: Component UUID from PostgreSQL
@@ -160,7 +162,7 @@ class MIL217FService:
             ...     component_id=uuid,
             ...     style_code="RC_RCR",
             ...     user_inputs={
-            ...         "operating_temperature": 50,
+            ...         "ambient_temperature": 50,
             ...         "operating_power": 0.1,
             ...         "rated_power": 0.25,
             ...         "quality": "P"  # Optional override
@@ -215,12 +217,39 @@ class MIL217FService:
         complete_inputs = self._merge_inputs_with_defaults(
             user_inputs, 
             component, 
-            mil217f_config  # Pass MongoDB config, not project object!
+            mil217f_config
         )
         
-        # Step 5: Calculate FIT using SymPyCalculator
+        # Step 5: Resolve "MIL-SPEC" to actual MIL-* quality grade
+        if complete_inputs.get('quality') == 'MIL-SPEC':
+            resolved_quality = self._resolve_mil_spec_quality(style_metadata)
+            
+            if resolved_quality:
+                # Successfully resolved to a specific MIL-* grade
+                complete_inputs['quality'] = resolved_quality
+                logger.info(f"Resolved MIL-SPEC to '{resolved_quality}' for component {component.name} (style: {style_code})")
+            else:
+                # This style doesn't support any MIL-* quality grades
+                logger.warning(f"No MIL-* quality grade found for style {style_code} on component {component.name}")
+                
+                # Mark component as needs attention
+                component.needs_attention = True
+                component.validation_errors = [f"Style '{style_code}' does not have MIL-SPEC quality grades available"]
+                self.pg.commit()
+                
+                return {
+                    "success": False,
+                    "error": f"Style '{style_code}' does not support MIL-SPEC quality grades. Available grades: {', '.join(style_metadata.get('quality_grades', []))}",
+                    "component_id": str(component_id),
+                    "component_name": component.name
+                }
+        
+        # Step 6: Map API field names to formula variable names
+        calculator_inputs = self._map_api_to_formula_names(complete_inputs)
+        
+        # Step 7: Calculate FIT using SymPyCalculator
         calculator = SymPyCalculator(style_metadata)
-        calc_result = calculator.calculate_fit(complete_inputs)
+        calc_result = calculator.calculate_fit(calculator_inputs)
         
         if not calc_result.can_calculate:
             return {
@@ -229,22 +258,22 @@ class MIL217FService:
                 "validation_errors": calc_result.validation_errors
             }
         
-        # Step 6: Save to MongoDB (calculation state)
+        # Step 8: Save to MongoDB (calculation state)
         await self._save_calculation_to_mongo(
             component_id,
             style_code,
-            complete_inputs,
+            complete_inputs,  # Save with API names (ambient_temperature)
             calc_result
         )
         
-        # Step 7: Sync to PostgreSQL (single source of truth)
+        # Step 9: Sync to PostgreSQL (single source of truth)
         component.fit_rate = calc_result.calculated_fit
-        component.subtype = style_code  # NEW: Store style_code in subtype field for MIL-217F
+        component.subtype = style_code
         component.needs_attention = False 
         component.validation_errors = []
         self.pg.commit()
         
-        logger.info(f"✓ Component {component.name}: Style={style_code}, FIT={calc_result.calculated_fit:.6e}")
+        logger.info(f"✓ Component {component.name}: Style={style_code}, FIT={calc_result.calculated_fit:.6e}, Quality={complete_inputs.get('quality')}")
         
         return {
             "success": True,
@@ -257,6 +286,96 @@ class MIL217FService:
             "warnings": calc_result.warnings,
             "is_overstressed": calc_result.is_overstressed
         }
+
+    def _resolve_mil_spec_quality(self, style_metadata: Dict[str, Any]) -> Optional[str]:
+        """
+        Resolve "MIL-SPEC" placeholder to the first matching "MIL-*" quality grade.
+        
+        When users select "MIL-SPEC" as the default quality grade in project settings,
+        this method finds the actual style-specific MIL quality grade to use.
+        
+        Args:
+            style_metadata: Style metadata from MongoDB with quality_grades list
+        
+        Returns:
+            First quality grade starting with "MIL-" (excluding "MIL-SPEC" itself),
+            or None if no MIL-* grades are available for this style
+        
+        Examples:
+            >>> # For resistor style RC_RCR
+            >>> quality_grades = ["S", "R", "P", "M", "MIL-R-11", "MIL-R-55", "Lower"]
+            >>> _resolve_mil_spec_quality(metadata)
+            "MIL-R-11"  # First MIL-* grade
+            
+            >>> # For a style with no MIL grades
+            >>> quality_grades = ["S", "R", "P", "M", "Lower"]
+            >>> _resolve_mil_spec_quality(metadata)
+            None
+        """
+        quality_grades = style_metadata.get('quality_grades', [])
+        
+        # Find first quality grade that starts with "MIL-" but is not exactly "MIL-SPEC"
+        for grade in quality_grades:
+            if isinstance(grade, str) and grade.startswith('MIL-') and grade != 'MIL-SPEC':
+                logger.debug(f"Found MIL-* quality grade: {grade} from available grades: {quality_grades}")
+                return grade
+        
+        logger.debug(f"No MIL-* quality grades found in: {quality_grades}")
+        return None
+    
+    def _map_api_to_formula_names(self, api_inputs: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Map API field names to formula variable names.
+        
+        The API uses descriptive names (ambient_temperature, operating_power)
+        but MongoDB formulas use short symbols (T, P_op, P_rated, etc.)
+        
+        Args:
+            api_inputs: Inputs with API field names
+        
+        Returns:
+            Inputs with formula variable names
+        
+        Mapping:
+            ambient_temperature → T (Ambient temperature in °C)
+            operating_power → P_op (Operating power in W)
+            rated_power → P_rated (Rated power in W)
+            operating_voltage → V_op (Operating voltage in V)
+            rated_voltage → V_rated (Rated voltage in V)
+            junction_temp → T_j (Junction temperature for transistors)
+            hotspot_temp → T_hs (Hot spot temperature for inductors)
+            
+        Note: Some fields like 'environment', 'quality', 'resistance_value' 
+        are used as-is by the calculator.
+        """
+        mapped = api_inputs.copy()
+        
+        # Temperature mapping
+        if 'ambient_temperature' in mapped:
+            mapped['T'] = mapped.pop('ambient_temperature')
+        
+        # Power mappings
+        if 'operating_power' in mapped:
+            mapped['P_op'] = mapped.pop('operating_power')
+        if 'rated_power' in mapped:
+            mapped['P_rated'] = mapped.pop('rated_power')
+        
+        # Voltage mappings
+        if 'operating_voltage' in mapped:
+            mapped['V_op'] = mapped.pop('operating_voltage')
+        if 'rated_voltage' in mapped:
+            mapped['V_rated'] = mapped.pop('rated_voltage')
+        
+        # Transistor-specific
+        if 'junction_temp' in mapped:
+            mapped['T_j'] = mapped.pop('junction_temp')
+        
+        # Inductor-specific
+        if 'hotspot_temp' in mapped:
+            mapped['T_hs'] = mapped.pop('hotspot_temp')
+        
+        logger.debug(f"Mapped API inputs to formula names: {mapped}")
+        return mapped
     
     async def set_manual_fit(
         self,
@@ -305,7 +424,8 @@ class MIL217FService:
         
         # Sync to PostgreSQL
         component.fit_rate = manual_fit
-        component.needs_attention = False
+        from api.routers.projects import _validate_component_needs_attention
+        component.needs_attention = _validate_component_needs_attention(component)
         component.validation_errors = []
         self.pg.commit()
         
@@ -388,7 +508,8 @@ class MIL217FService:
         
         if component:
             component.fit_rate = active_fit
-            component.needs_attention = False
+            from api.routers.projects import _validate_component_needs_attention
+            component.needs_attention = _validate_component_needs_attention(component)
             component.validation_errors = []
             self.pg.commit()
         
@@ -452,7 +573,7 @@ class MIL217FService:
         self,
         user_inputs: Dict[str, Any],
         component: Component,
-        mil217f_config: Dict[str, Any]  # From MongoDB, not Project!
+        mil217f_config: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
         Merge user inputs with project defaults and netlist data.
@@ -468,7 +589,7 @@ class MIL217FService:
             mil217f_config: MIL-217F config from MongoDB
         
         Returns:
-            Complete input dict for calculator
+            Complete input dict with API field names (will be mapped later)
         """
         merged = {}
         
@@ -481,16 +602,17 @@ class MIL217FService:
             elif component.type.value == 'inductor':
                 merged['inductance_value'] = component.value
         
-        # Tier 2: Project defaults (from MongoDB config!)
+        # Tier 2: Project defaults (from MongoDB config)
         if mil217f_config:
             merged['environment'] = mil217f_config.get('environment', 'GB')
             merged['quality'] = mil217f_config.get('default_quality', 'Lower')
-            # Could add more defaults like ambient_temp if needed
+            # Use project ambient_temp as default for component ambient_temperature
+            merged['ambient_temperature'] = mil217f_config.get('ambient_temp', 25)
         
         # Tier 1: User inputs (highest priority - overrides everything)
         merged.update(user_inputs)
         
-        logger.debug(f"Merged inputs: {merged}")
+        logger.debug(f"Merged inputs (API names): {merged}")
         return merged
     
     async def _save_calculation_to_mongo(
@@ -508,7 +630,7 @@ class MIL217FService:
         Args:
             component_id: Component UUID
             style_code: Style used
-            user_inputs: Inputs provided
+            user_inputs: Inputs provided (with API field names)
             calc_result: Calculation result from SymPyCalculator
         """
         # Check if calculation already exists
@@ -521,7 +643,7 @@ class MIL217FService:
             'component_id': str(component_id),
             'style_code': style_code,
             
-            # User inputs
+            # User inputs (stored with API names like ambient_temperature)
             'user_inputs': user_inputs,
             
             # Calculated values (breakdown)

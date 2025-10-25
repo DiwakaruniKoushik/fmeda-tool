@@ -73,7 +73,6 @@ async def get_tier_status(db: Session = Depends(get_db)) -> TierStatusResponse:
     config = db.query(SystemConfig).filter(SystemConfig.id == 1).first()
     
     if not config:
-        # Create default config if not exists
         config = SystemConfig(
             id=1,
             highest_tier_enabled="core"
@@ -83,40 +82,26 @@ async def get_tier_status(db: Session = Depends(get_db)) -> TierStatusResponse:
         db.refresh(config)
     
     current_tier = config.highest_tier_enabled
+    tier_levels = {"core": 1, "residual": 2, "latent": 3}
     
-    # Feature availability based on tier
-    features = {
-        "failure_cause": True,  # Always available
-        "effect_of_failure": True,  # Always available
-        "safety_mechanism_analysis": current_tier in ["residual", "latent"],
-        "latent_failure_cause": current_tier == "latent",
-        "latent_safety_mechanism_analysis": current_tier == "latent",
-    }
-    
+    # Match the schema exactly
     return TierStatusResponse(
         current_tier=current_tier,
-        available_features=features,
-        tier_info={
-            "core": {
-                "name": "Core Product",
-                "description": "Basic FMEDA analysis",
-                "enabled": True
-            },
-            "residual": {
-                "name": "Residual Analysis",
-                "description": "Safety mechanism coverage analysis",
-                "enabled": current_tier in ["residual", "latent"],
-                "enabled_at": config.residual_enabled_at.isoformat() if config.residual_enabled_at else None
-            },
-            "latent": {
-                "name": "Latent Analysis", 
-                "description": "Latent fault analysis",
-                "enabled": current_tier == "latent",
-                "enabled_at": config.latent_enabled_at.isoformat() if config.latent_enabled_at else None
-            }
-        }
+        tier_level=tier_levels[current_tier],
+        features={
+            "failure_cause": True,
+            "effect_of_failure": True,
+            "safety_mechanism_analysis": current_tier in ["residual", "latent"],
+            "latent_failure_cause": current_tier == "latent",
+            "latent_safety_mechanism_analysis": current_tier == "latent",
+        },
+        tier_history={
+            "core": None,  # Core is always available
+            "residual": config.residual_enabled_at.isoformat() if config.residual_enabled_at else None,
+            "latent": config.latent_enabled_at.isoformat() if config.latent_enabled_at else None,
+        },
+        global_ai_defaults=settings.default_ai_enabled_fields
     )
-
 
 # ============================================================================
 # Helper Functions

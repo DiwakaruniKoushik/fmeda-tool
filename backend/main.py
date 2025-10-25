@@ -154,8 +154,8 @@ async def global_exception_handler(request: Request, exc: Exception):
 # ============================================================================
 
 app.include_router(health.router, prefix="/api", tags=["Health"])
-app.include_router(system.router, prefix="/api", tags=["System"])
-app.include_router(projects.router, prefix="/api", tags=["Projects"])
+app.include_router(system.router, prefix="/api", tags=["System"])  
+app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(processing.router, prefix="/api", tags=["Processing"])
 app.include_router(mil217f_api.router, prefix="/api/mil217f", tags=["MIL-217F"])
 

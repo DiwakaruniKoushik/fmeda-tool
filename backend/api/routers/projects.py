@@ -2,12 +2,15 @@
 
 from typing import List, Dict, Any, Optional
 from uuid import UUID
-from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Body, Path, status
 from sqlalchemy.orm import Session
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from sqlalchemy import text
+from sqlalchemy import text, func
+from sqlalchemy.exc import IntegrityError
 import json
 import logging
+from pydantic import BaseModel, Field
+
 from domain.services.standard_switcher import switch_reliability_standard
 
 from infrastructure.database.common.connection import get_db
@@ -57,6 +60,38 @@ router = APIRouter()
 
 # ============= Project CRUD Endpoints =============
 
+@router.get("/check-name", response_model=Dict[str, Any])
+async def check_project_name_availability(
+    name: str,
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    """
+    Check if a project name is available (case-insensitive).
+    Used for real-time validation in frontend.
+    
+    Args:
+        name: Project name to check
+        
+    Returns:
+        Dict with 'available' (bool) and optional 'message' (str)
+    """
+    # Case-insensitive lookup
+    existing = db.query(Project).filter(
+        func.lower(Project.name) == func.lower(name)
+    ).first()
+    
+    if existing:
+        return {
+            "available": False,
+            "message": f"A project with the name '{name}' already exists"
+        }
+    
+    return {
+        "available": True,
+        "message": None
+    }
+
+
 @router.post("/", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(
     project: ProjectCreate,
@@ -80,7 +115,16 @@ async def create_project(
         logger.info(f"Created project {db_project.id}: {db_project.name}")
         
         return ProjectResponse.model_validate(db_project)
-        
+    
+    # NEW: Handle duplicate name constraint violation
+    except IntegrityError as e:
+        db.rollback()
+        logger.warning(f"Duplicate project name attempted: {project.name}")
+        raise HTTPException(
+            status_code=409,
+            detail=f"A project with the name '{project.name}' already exists"
+        )
+    
     except Exception as e:
         logger.error(f"Error creating project: {str(e)}")
         db.rollback()
@@ -350,11 +394,24 @@ async def bulk_create_components(
 
                 # Convert to enum
                 try:
-                    component_type = ComponentType[comp_data.type.upper()]
-                except KeyError:
-                    logger.warning(f"Unknown component type '{comp_data.type}' for {comp_data.name}")
+                    # ✨ FIXED: Convert by enum VALUE, not by enum KEY
+                    # The parsed type is the enum value (e.g., "bipolar_junction_transistor")
+                    # We need to find the enum member with that value
+                    component_type = None
+                    for member in ComponentType:
+                        if member.value == comp_data.type.lower():
+                            component_type = member
+                            break
+                    
+                    if component_type is None:
+                        logger.warning(f"Unknown component type '{comp_data.type}' for {comp_data.name}")
+                        component_type = ComponentType.UNKNOWN
+                        
+                except Exception as e:
+                    logger.warning(f"Error converting component type '{comp_data.type}' for {comp_data.name}: {e}")
                     component_type = ComponentType.UNKNOWN
                 
+
                 # Handle optional subcircuit description
                 subcircuit_desc = getattr(comp_data, 'description', None) if comp_data.is_subcircuit else None
                 
@@ -784,6 +841,240 @@ async def delete_safety_mechanism(
     db.commit()
     
     logger.info(f"Deleted safety mechanism {mechanism_id} from project {project_id}")
+
+class SubcircuitDescriptionRequest(BaseModel):
+    """Request to update subcircuit model description."""
+    description: str = Field(..., description="Description for this subcircuit model")
+
+
+@router.patch("/{project_id}/subcircuits/{model}/description")
+async def update_subcircuit_description(
+    project_id: UUID = Path(..., description="Project ID"),
+    model: str = Path(..., description="Subcircuit model name"),
+    request: SubcircuitDescriptionRequest = Body(...),
+    db: Session = Depends(get_db)
+):
+    """
+    Update description for all subcircuits with a specific model name.
+    
+    This applies the same description to all component instances that share
+    the same subcircuit model. For example, all "OPAMP_MODEL" subcircuits
+    will get the same description.
+    
+    Args:
+        project_id: UUID of the project
+        model: Subcircuit model name (e.g., "OPAMP_MODEL")
+        request: Contains the description to apply
+    
+    Returns:
+        Dict with success status and count of updated components
+    
+    Example:
+        PATCH /projects/{id}/subcircuits/OPAMP_MODEL/description
+        Body: {"description": "Operational Amplifier - TL081"}
+    """
+    # Verify project exists
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Find all subcircuits with this model
+    components = db.query(Component).filter(
+        Component.project_id == project_id,
+        Component.type == ComponentType.SUBCIRCUIT,
+        Component.model == model
+    ).all()
+    
+    if not components:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No subcircuits with model '{model}' found in project"
+        )
+    
+    # Update all matching subcircuits
+    update_count = 0
+    for component in components:
+        component.subcircuit_description = request.description
+        update_count += 1
+    
+    db.commit()
+    
+    logger.info(f"Updated description for {update_count} subcircuits with model '{model}'")
+    
+    return {
+        "success": True,
+        "model": model,
+        "description": request.description,
+        "updated_count": update_count,
+        "component_ids": [str(c.id) for c in components]
+    }
+
+
+class SubcircuitFitRateRequest(BaseModel):
+    """Request to update subcircuit model FIT rate."""
+    fit_rate: float = Field(..., gt=0, description="FIT rate for this subcircuit model")
+
+
+@router.patch("/{project_id}/subcircuits/{model}/fit-rate")
+async def update_subcircuit_fit_rate_by_model(
+    project_id: UUID = Path(..., description="Project ID"),
+    model: str = Path(..., description="Subcircuit model name"),
+    request: SubcircuitFitRateRequest = Body(...),
+    db: Session = Depends(get_db),
+    mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db)
+):
+    """
+    Update FIT rate for all subcircuits with a specific model name.
+    
+    This applies the same FIT rate to all component instances that share
+    the same subcircuit model. For example, all "OPAMP_MODEL" subcircuits
+    will get the same FIT rate.
+    
+    This is similar to the description endpoint but for FIT rates.
+    Like individual component updates, this only affects the specific model
+    and leaves other subcircuit models untouched.
+    
+    Args:
+        project_id: UUID of the project
+        model: Subcircuit model name (e.g., "OPAMP_MODEL")
+        request: Contains the FIT rate to apply
+    
+    Returns:
+        Dict with success status and count of updated components
+    
+    Example:
+        PATCH /projects/{id}/subcircuits/OPAMP_MODEL/fit-rate
+        Body: {"fit_rate": 0.0005}
+    """
+    # Verify project exists
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Find all subcircuits with this model
+    components = db.query(Component).filter(
+        Component.project_id == project_id,
+        Component.type == ComponentType.SUBCIRCUIT,
+        Component.model == model
+    ).all()
+    
+    if not components:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No subcircuits with model '{model}' found in project"
+        )
+    
+    # Import MIL217FService to update MongoDB and PostgreSQL
+    from domain.services.mil217f.mil217f_service import MIL217FService
+    service = MIL217FService(db, mongo_db)
+    
+    # Update all matching subcircuits
+    update_count = 0
+    failed_count = 0
+    
+    for component in components:
+        try:
+            # Use the service to update both MongoDB and PostgreSQL
+            await service.set_manual_fit(
+                component_id=component.id,
+                manual_fit=request.fit_rate,
+                source_description=None  # No metadata as per requirements
+            )
+            update_count += 1
+            
+        except Exception as e:
+            logger.error(f"Failed to update FIT for component {component.name}: {e}")
+            failed_count += 1
+    
+    # Commit all changes (service already commits, but ensure it's done)
+    db.commit()
+    
+    logger.info(
+        f"Updated FIT rate for {update_count} subcircuits with model '{model}' "
+        f"({failed_count} failed)"
+    )
+    
+    return {
+        "success": update_count > 0,
+        "model": model,
+        "fit_rate": request.fit_rate,
+        "updated_count": update_count,
+        "failed_count": failed_count,
+        "component_ids": [str(c.id) for c in components]
+    }
+
+@router.patch("/{project_id}/components/{component_id}/subcircuit-description")
+async def update_component_subcircuit_description(
+    project_id: UUID = Path(..., description="Project ID"),
+    component_id: UUID = Path(..., description="Component ID"),
+    request: SubcircuitDescriptionRequest = Body(...),
+    db: Session = Depends(get_db)
+):
+    """
+    Update description for a SINGLE subcircuit component.
+    
+    This updates only the specified component, regardless of its model.
+    Other subcircuits with the same model are NOT affected.
+    
+    This is for individual component configuration, while the
+    /subcircuits/{model}/description endpoint is for bulk updates.
+    
+    Args:
+        project_id: UUID of the project
+        component_id: UUID of the specific component to update
+        request: Contains the description to apply
+    
+    Returns:
+        Dict with success status
+    
+    Example:
+        PATCH /projects/{id}/components/{component_id}/subcircuit-description
+        Body: {"description": "Operational Amplifier - TL081"}
+    """
+    # Verify project exists
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Find the specific component
+    component = db.query(Component).filter(
+        Component.id == component_id,
+        Component.project_id == project_id
+    ).first()
+    
+    if not component:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Component {component_id} not found in project"
+        )
+    
+    # Verify it's a subcircuit
+    if component.type != ComponentType.SUBCIRCUIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Component {component.name} is not a subcircuit"
+        )
+    
+    # Update only this component
+    component.subcircuit_description = request.description
+    
+    # Revalidate component
+    component.needs_attention = _validate_component_needs_attention(component)
+    
+    db.commit()
+    
+    logger.info(
+        f"Updated description for individual subcircuit {component.name} "
+        f"(model: {component.model})"
+    )
+    
+    return {
+        "success": True,
+        "component_id": str(component_id),
+        "component_name": component.name,
+        "model": component.model,
+        "description": request.description
+    }
 
 
 # ============= Helper Functions =============

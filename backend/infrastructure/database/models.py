@@ -277,6 +277,7 @@ class Component(Base):
     
     __table_args__ = (
         UniqueConstraint('project_id', 'name'),
+        Index('unique_project_name_lower', func.lower(name), unique=True),
         Index('idx_component_project', 'project_id'),
         Index('idx_component_type', 'type'),
         Index('idx_component_subtype', 'subtype'),  # For filtering by subtype

@@ -226,8 +226,10 @@ class SymPyCalculator:
         """
         Validate that all required inputs are provided.
         
+        Checks against SYMBOLS (T, P_op, etc.) since inputs are pre-mapped.
+        
         Args:
-            user_inputs: User-provided values
+            user_inputs: User-provided values (already mapped to formula symbols)
         
         Returns:
             List of error messages (empty if valid)
@@ -235,31 +237,31 @@ class SymPyCalculator:
         errors = []
         
         for input_def in self.required_user_inputs:
-            name = input_def['name']
+            symbol = input_def['symbol']  # ✅ CHANGED from 'name'
             source = input_def['source']
             
             # Only check inputs that user must provide
             if source not in ['user', 'project_or_user']:
                 continue
             
-            if name not in user_inputs or user_inputs[name] is None:
+            if symbol not in user_inputs or user_inputs[symbol] is None:  # ✅ Check symbol
                 errors.append(
-                    f"Missing required input: {name} ({input_def['description']})"
+                    f"Missing required input: {symbol} ({input_def['description']})"
                 )
             else:
                 # Validate range if specified
-                value = user_inputs[name]
+                value = user_inputs[symbol]  # ✅ Use symbol
                 if isinstance(value, (int, float)):
                     min_val = input_def.get('min')
                     max_val = input_def.get('max')
                     
                     if min_val is not None and value < min_val:
                         errors.append(
-                            f"{name} ({value}) below minimum ({min_val})"
+                            f"{symbol} ({value}) below minimum ({min_val})"  # ✅ Use symbol
                         )
                     if max_val is not None and value > max_val:
                         errors.append(
-                            f"{name} ({value}) exceeds maximum ({max_val})"
+                            f"{symbol} ({value}) exceeds maximum ({max_val})"  # ✅ Use symbol
                         )
         
         return errors
@@ -588,20 +590,20 @@ class SymPyCalculator:
         Returns True if operating values exceed rated values.
         
         Args:
-            user_inputs: Original user inputs
+            user_inputs: Mapped inputs (with formula symbols)
             value_store: Calculated values
         
         Returns:
             True if overstressed
         """
-        # Check power stress
-        if 'operating_power' in user_inputs and 'rated_power' in user_inputs:
-            if user_inputs['operating_power'] > user_inputs['rated_power']:
+        # Check power stress (using formula symbols)
+        if 'P_op' in user_inputs and 'P_rated' in user_inputs:  # ✅ CHANGED
+            if user_inputs['P_op'] > user_inputs['P_rated']:
                 return True
         
-        # Check voltage stress
-        if 'operating_voltage' in user_inputs and 'rated_voltage' in user_inputs:
-            if user_inputs['operating_voltage'] > user_inputs['rated_voltage']:
+        # Check voltage stress (using formula symbols)
+        if 'V_op' in user_inputs and 'V_rated' in user_inputs:  # ✅ CHANGED
+            if user_inputs['V_op'] > user_inputs['V_rated']:
                 return True
         
         # Check stress ratio if calculated

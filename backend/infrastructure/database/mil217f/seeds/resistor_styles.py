@@ -25,21 +25,19 @@ def seed_rc_rcr_style(db):
     Note: Both RC and RCR style codes use the same calculation
     """
     style = {
-        "style_code": "RC_RCR",  # Combined style code
+        "style_code": "RC_RCR",
         "component_type": "resistor",
         "section": "9.1",
         "description": "Fixed, Composition (Insulated)",
         "specification": "MIL-R-39008",
-        "alternate_codes": ["RC", "RCR"],  # Both are valid
+        "alternate_codes": ["RC", "RCR"],
         
         "required_user_inputs": [
             {
-                "name": "operating_temperature",
+                "name": "ambient_temperature",
                 "symbol": "T",
                 "type": "float",
                 "unit": "°C",
-                "min": None,
-                "max": None,
                 "description": "Ambient operating temperature",
                 "help_text": "From thermal analysis or estimate as ambient temperature",
                 "source": "user"
@@ -179,13 +177,12 @@ def seed_rc_rcr_style(db):
             }
         ],
         
-        "unsupported_environments": [],  # RC/RCR supports all environments
+        "unsupported_environments": [],
         "quality_grades": ["S", "R", "P", "M", "MIL-R-11", "Lower"],
         "formula_description": "λp = λb × πR × πQ × πE",
         "notes": "Most common composition resistor type, insulated construction. Both RC and RCR codes valid."
     }
     
-    # Insert or update
     db[CollectionNames.STYLES].update_one(
         {"style_code": "RC_RCR"},
         {"$set": style},
@@ -212,7 +209,7 @@ def seed_rl_rlr_style(db):
         
         "required_user_inputs": [
             {
-                "name": "operating_temperature",
+                "name": "ambient_temperature",
                 "symbol": "T",
                 "type": "float",
                 "unit": "°C",
@@ -389,7 +386,7 @@ def seed_rn_style(db):
         
         "required_user_inputs": [
             {
-                "name": "operating_temperature",
+                "name": "ambient_temperature",
                 "symbol": "T",
                 "type": "float",
                 "unit": "°C",
@@ -480,7 +477,6 @@ def seed_rn_style(db):
                     {"min": 100000, "max": 1000000, "value": 1.1},
                     {"min": 1000000, "max": 10000000, "value": 1.6},
                     {"min": 10000000, "max": 1e15, "value": 2.5}
-
                 ],
                 "description": "Resistance factor πR"
             },

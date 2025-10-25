@@ -38,7 +38,7 @@ class MIL217FProjectConfigResponse(BaseModel):
 class ComponentConfigureRequest(BaseModel):
     """Request to configure a component with MIL-217F"""
     style_code: str = Field(..., description="MIL-217F style code (RC_RCR, RL_RLR, etc.)")
-    operating_temperature: Optional[float] = Field(None, description="Operating temperature in °C")
+    ambient_temperature: Optional[float] = Field(None, description="Ambient temperature in °C")
     operating_power: Optional[float] = Field(None, description="Operating power in W", ge=0)
     rated_power: Optional[float] = Field(None, description="Rated power in W", ge=0)
     operating_voltage: Optional[float] = Field(None, description="Operating voltage in V", ge=0)

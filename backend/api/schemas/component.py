@@ -44,6 +44,8 @@ class ComponentConfiguredResponse(BaseModel):
     value: Optional[float]
     unit: Optional[str]
     nodes: List[str]
+    model: Optional[str] = Field(None, description="Subcircuit model (if applicable)")
+    subcircuit_description: Optional[str] = Field(None, description="Subcircuit description (if applicable)")  # ← ADD THIS LINE
     
     # Reliability data (populated after configuration)
     subtype: Optional[str] = Field(
